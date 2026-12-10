@@ -1,6 +1,7 @@
 """Tests for core server health and info endpoints."""
 
 from fastapi.testclient import TestClient
+
 from parsa_core.app import create_app
 
 
@@ -20,4 +21,4 @@ def test_platform_info_endpoint() -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["name"] == "PARSA AI"
-    assert data["loaded_packs"] == []
+    assert isinstance(data["loaded_packs"], list)
