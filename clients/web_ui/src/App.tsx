@@ -1,18 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   activateLicenseKey,
   analyzeVisionQA,
   fetchEditions,
   fetchHardware,
   fetchInfo,
+  fetchNetworkInfo,
   fetchPacks,
   fetchVisionQAModels,
   generateProVisionReport,
   HardwareProfile,
+  NetworkAccessInfo,
   PackEditionStatus,
   PackMetadata,
   PlatformInfo,
   ProVisionReport,
+  synthesizeSpeechUrl,
   VisionQAModelOption,
   VisionQAResponse
 } from "./api";
@@ -20,6 +23,7 @@ import {
 export default function App() {
   const [info, setInfo] = useState<PlatformInfo | null>(null);
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
+  const [networkInfo, setNetworkInfo] = useState<NetworkAccessInfo | null>(null);
   const [packs, setPacks] = useState<PackMetadata[]>([]);
   const [editions, setEditions] = useState<Record<string, "free" | "pro">>({});
   const [yoloModels, setYoloModels] = useState<VisionQAModelOption[]>([]);
@@ -36,19 +40,26 @@ export default function App() {
   const [proReport, setProReport] = useState<ProVisionReport | null>(null);
   const [loadingQA, setLoadingQA] = useState(false);
   const [loadingPro, setLoadingPro] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   async function loadDashboard() {
     try {
       setError(null);
-      const [infoData, hwData, packsData, editionsData, modelsData] = await Promise.all([
+      const [infoData, hwData, netData, packsData, editionsData, modelsData] = await Promise.all([
         fetchInfo(),
         fetchHardware(),
+        fetchNetworkInfo().catch(() => null),
         fetchPacks(),
         fetchEditions(),
         fetchVisionQAModels().catch(() => [])
       ]);
       setInfo(infoData);
       setHardware(hwData);
+      setNetworkInfo(netData);
       setPacks(packsData);
       setYoloModels(modelsData);
       const map: Record<string, "free" | "pro"> = {};
@@ -63,7 +74,43 @@ export default function App() {
 
   useEffect(() => {
     loadDashboard();
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    window.addEventListener("beforeinstallprompt", handler);
+    return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
+
+  async function handleInstallPWA() {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice.catch(() => {});
+    setDeferredInstallPrompt(null);
+  }
+
+  async function speakPersianText(text: string) {
+    setIsSpeaking(true);
+    try {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "fa-IR";
+        utterance.onend = () => setIsSpeaking(false);
+        utterance.onerror = () => setIsSpeaking(false);
+        window.speechSynthesis.speak(utterance);
+      }
+      const audioUrl = await synthesizeSpeechUrl(text);
+      const audio = new Audio(audioUrl);
+      audio.onended = () => {
+        setIsSpeaking(false);
+        URL.revokeObjectURL(audioUrl);
+      };
+      await audio.play().catch(() => setIsSpeaking(false));
+    } catch {
+      setIsSpeaking(false);
+    }
+  }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] ?? null;
@@ -143,9 +190,16 @@ export default function App() {
           <h1>{info?.name ?? "PARSA AI"}</h1>
           <p>{info?.tagline ?? "هوش مصنوعی شخصی تو، روی دستگاه‌های خودت"}</p>
         </div>
-        <span className={`badge ${info ? "online" : "offline"}`}>
-          {info ? `آماده به کار • نسخه ${info.version}` : "قطع ارتباط با هسته"}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {deferredInstallPrompt && (
+            <button type="button" className="btn btn-primary" onClick={handleInstallPWA}>
+              نصب اپلیکیشن (PWA)
+            </button>
+          )}
+          <span className={`badge ${info ? "online" : "offline"}`}>
+            {info ? `آماده به کار • نسخه ${info.version}` : "قطع ارتباط با هسته"}
+          </span>
+        </div>
       </header>
 
       {error && <div className="error-box">{error}</div>}
@@ -157,13 +211,9 @@ export default function App() {
 
       <div className="grid">
         <section className="card">
-          <h2>وضعیت سخت‌افزار میزبان</h2>
+          <h2>وضعیت سخت‌افزار و اتصال موبایل (iOS / Android)</h2>
           {hardware ? (
             <>
-              <div className="stat-row">
-                <span className="muted">سیستم‌عامل</span>
-                <span>{hardware.os_name} {hardware.os_version}</span>
-              </div>
               <div className="stat-row">
                 <span className="muted">پردازنده (هسته / رشته)</span>
                 <span>{hardware.cpu.physical_cores} / {hardware.cpu.logical_cores}</span>
@@ -173,16 +223,19 @@ export default function App() {
                 <span>{hardware.memory.available_gb} از {hardware.memory.total_gb} GB آزاد</span>
               </div>
               <div className="stat-row">
-                <span className="muted">کارت گرافیک (GPU)</span>
+                <span className="muted">موتور گرافیکی</span>
                 <span>
-                  {hardware.gpu.available
-                    ? `${hardware.gpu.name} (${hardware.gpu.vram_total_mb} MB)`
-                    : "ندارد (حالت CPU)"}
+                  {hardware.gpu.available ? hardware.gpu.name : "CPU"}
                 </span>
               </div>
               <div className="stat-row">
-                <span className="muted">موتور پردازشی</span>
-                <span className="badge online">{hardware.recommended_device.toUpperCase()}</span>
+                <span className="muted">لینک اتصال گوشی (Wi-Fi)</span>
+                <span dir="ltr" style={{ color: "#38bdf8", fontWeight: 700 }}>
+                  {networkInfo?.mobile_urls?.[0] ?? "http://127.0.0.1:8765"}
+                </span>
+              </div>
+              <div className="muted" style={{ fontSize: "0.8rem", marginTop: 8 }}>
+                در آیفون (Safari) گزینه Share → Add to Home Screen و در اندروید (Chrome) گزینه Install App را بزنید.
               </div>
             </>
           ) : (
@@ -225,9 +278,41 @@ export default function App() {
       </div>
 
       <section className="card">
-        <h2>تحلیل هوشمند تصویر و پرسش و پاسخ فارسی</h2>
+        <h2>تحلیل هوشمند تصویر (دوربین گوشی و گالری)</h2>
         <form className="qa-form" onSubmit={handleAnalyze}>
-          <input type="file" accept="image/*" onChange={handleFileChange} />
+          <input
+            ref={galleryInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFileChange}
+            style={{ display: "none" }}
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleFileChange}
+            style={{ display: "none" }}
+          />
+
+          <div className="actions-row">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => cameraInputRef.current?.click()}
+            >
+              گرفتن عکس با دوربین گوشی 📷
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => galleryInputRef.current?.click()}
+            >
+              انتخاب تصویر از فایل / گالری 📁
+            </button>
+          </div>
+
           {previewUrl && <img src={previewUrl} alt="پیش‌نمایش" className="preview-img" />}
           <div>
             <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
@@ -274,7 +359,18 @@ export default function App() {
 
         {qaResult && (
           <div className="result-box">
-            <div><strong>نتیجه تحلیل:</strong> {qaResult.answer_fa}</div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <div><strong>نتیجه تحلیل:</strong> {qaResult.answer_fa}</div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => speakPersianText(qaResult.answer_fa)}
+                disabled={isSpeaking}
+                style={{ whiteSpace: "nowrap" }}
+              >
+                {isSpeaking ? "در حال پخش..." : "پخش صدا 🔊"}
+              </button>
+            </div>
             <div className="muted" style={{ fontSize: "0.85rem", marginTop: 8 }}>
               مدل: {qaResult.selected_model_id ?? "تحلیل پایه"} • ابعاد: {qaResult.image_width}×{qaResult.image_height} • زمان پردازش: {qaResult.elapsed_ms} ms
             </div>

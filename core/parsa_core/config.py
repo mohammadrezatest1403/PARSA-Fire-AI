@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     app_name: str = "PARSA AI"
     app_tagline: str = "هوش مصنوعی شخصی تو، روی دستگاه‌های خودت"
     version: str = "1.0.0"
-    host: str = "127.0.0.1"
+    host: str = "0.0.0.0"
     port: int = 8765
     debug: bool = False
     models_dir: str = "models"
@@ -18,11 +18,7 @@ class Settings(BaseSettings):
     web_dist_dir: str = "clients/web_ui/dist"
     admin_api_key: str = "parsa-dev-admin-key"
     license_secret: str = "PARSA-AI-COMMERCIAL-SIGNING-KEY-2026"
-    cors_origins: list[str] = [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:8765",
-    ]
+    cors_origins: list[str] = ["*"]
 
     model_config = SettingsConfigDict(
         env_prefix="PARSA_",

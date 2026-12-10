@@ -1,6 +1,8 @@
 """FastAPI application factory for PARSA AI Base Core."""
 
 import secrets
+import socket
+import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,10 +10,11 @@ from typing import Annotated
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from parsa_core.audio import AudioCapabilities, OfflineTTSEngine, SpeechRequest
 from parsa_core.config import Settings, settings
 from parsa_core.edition_manager import EditionManager, PackEditionStatus
 from parsa_core.hardware import HardwareProfile, detect_hardware
@@ -31,6 +34,55 @@ class LicenseActivateRequest(BaseModel):
     license_key: str
 
 
+class NetworkAccessInfo(BaseModel):
+    """Local and Wi-Fi URLs for connecting desktop and mobile (iOS/Android) clients."""
+
+    port: int
+    local_url: str
+    mobile_urls: list[str]
+
+
+def get_local_network_urls(port: int) -> NetworkAccessInfo:
+    """Discover LAN IPv4 addresses so iOS and Android devices on Wi-Fi can connect."""
+    ips: list[str] = []
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = str(info[4][0])
+            if not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            primary_ip = str(sock.getsockname()[0])
+            if not primary_ip.startswith("127.") and primary_ip not in ips:
+                ips.insert(0, primary_ip)
+    except OSError:
+        pass
+
+    mobile_urls = [f"http://{ip}:{port}" for ip in ips]
+    return NetworkAccessInfo(
+        port=port,
+        local_url=f"http://127.0.0.1:{port}",
+        mobile_urls=mobile_urls,
+    )
+
+
+def _resolve_web_dist(configured_dir: str) -> Path:
+    """Locate compiled Web UI assets in development or PyInstaller .exe bundle."""
+    candidates: list[Path] = [Path(configured_dir), Path("web_dist")]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.insert(0, Path(meipass) / "web_dist")
+    for candidate in candidates:
+        if (candidate / "index.html").is_file():
+            return candidate
+    return Path(configured_dir)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage startup and shutdown lifecycle of the core platform."""
@@ -43,6 +95,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     cfg = app_settings or settings
     model_manager = ModelManager(models_dir=cfg.models_dir)
     edition_manager = EditionManager(db_path=cfg.db_path)
+    tts_engine = OfflineTTSEngine(models_dir=cfg.models_dir)
     pack_loader = PackLoader(
         packs_dir=cfg.packs_dir,
         model_manager=model_manager,
@@ -57,6 +110,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     )
     app.state.model_manager = model_manager
     app.state.edition_manager = edition_manager
+    app.state.tts_engine = tts_engine
     app.state.pack_loader = pack_loader
 
     app.add_middleware(
@@ -92,9 +146,34 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def system_hardware() -> HardwareProfile:
         return detect_hardware()
 
+    @app.get("/api/v1/system/network", response_model=NetworkAccessInfo, tags=["system"])
+    async def system_network() -> NetworkAccessInfo:
+        return get_local_network_urls(cfg.port)
+
     @app.get("/api/v1/system/models", response_model=list[ModelStatus], tags=["system"])
     async def system_models() -> list[ModelStatus]:
         return model_manager.list_models()
+
+    @app.get("/api/v1/audio/status", response_model=AudioCapabilities, tags=["audio"])
+    async def audio_status() -> AudioCapabilities:
+        return tts_engine.get_capabilities()
+
+    @app.post("/api/v1/audio/speak", tags=["audio"])
+    async def audio_speak(payload: SpeechRequest) -> Response:
+        try:
+            wav_bytes, backend_used = tts_engine.speak(
+                text=payload.text,
+                lang=payload.lang,
+                rate=payload.rate,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        return Response(
+            content=wav_bytes,
+            media_type="audio/wav",
+            headers={"X-TTS-Backend": backend_used},
+        )
 
     @app.get("/api/v1/packs", response_model=list[PackMetadata], tags=["packs"])
     async def list_packs() -> list[PackMetadata]:
@@ -136,15 +215,29 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"Pack '{pack_id}' not found.")
         return edition_manager.set_edition(pack_id, payload.edition)
 
-    # Serve compiled React Web UI directly so production needs zero Node.js runtime
-    dist_dir = Path(cfg.web_dist_dir)
-    if not dist_dir.is_dir() and Path("web_dist").is_dir():
-        dist_dir = Path("web_dist")
-
+    # Serve compiled React PWA directly so desktop .exe and mobile browsers work seamlessly
+    dist_dir = _resolve_web_dist(cfg.web_dist_dir)
     index_file = dist_dir / "index.html"
     assets_dir = dist_dir / "assets"
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web_assets")
+
+    for pwa_file in ("manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png"):
+        candidate = dist_dir / pwa_file
+        if candidate.is_file():
+
+            def _make_static_route(file_path: Path):
+                async def _serve_file() -> FileResponse:
+                    return FileResponse(str(file_path))
+
+                return _serve_file
+
+            app.add_api_route(
+                f"/{pwa_file}",
+                _make_static_route(candidate),
+                methods=["GET"],
+                include_in_schema=False,
+            )
 
     if index_file.is_file():
 

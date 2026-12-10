@@ -1,5 +1,5 @@
 const API_BASE =
-  window.location.port === "8765" ? "" : "http://127.0.0.1:8765";
+  window.location.port === "5173" ? "http://127.0.0.1:8765" : "";
 
 export interface PlatformInfo {
   name: string;
@@ -29,6 +29,12 @@ export interface HardwareProfile {
     vram_total_mb: number | null;
   };
   recommended_device: string;
+}
+
+export interface NetworkAccessInfo {
+  port: number;
+  local_url: string;
+  mobile_urls: string[];
 }
 
 export interface PackMetadata {
@@ -95,6 +101,12 @@ export async function fetchInfo(): Promise<PlatformInfo> {
 export async function fetchHardware(): Promise<HardwareProfile> {
   const res = await fetch(`${API_BASE}/api/v1/system/hardware`);
   if (!res.ok) throw new Error("خطا در دریافت مشخصات سخت‌افزار");
+  return res.json();
+}
+
+export async function fetchNetworkInfo(): Promise<NetworkAccessInfo> {
+  const res = await fetch(`${API_BASE}/api/v1/system/network`);
+  if (!res.ok) throw new Error("خطا در دریافت آدرس شبکه");
   return res.json();
 }
 
@@ -173,4 +185,15 @@ export async function generateProVisionReport(
     throw new Error(err.detail || "این قابلیت مخصوص نسخه Pro است");
   }
   return res.json();
+}
+
+export async function synthesizeSpeechUrl(text: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/v1/audio/speak`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, lang: "fa", rate: 1.0 })
+  });
+  if (!res.ok) throw new Error("خطا در تولید صدای پاسخ");
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
 }
