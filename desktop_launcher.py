@@ -1,4 +1,4 @@
-"""Standalone Windows Desktop .exe entry point for PARSA AI (no console needed)."""
+"""Standalone Windows Desktop .exe entry point for PARSA AI."""
 
 import os
 import subprocess
@@ -16,7 +16,6 @@ from parsa_core.config import Settings
 
 
 def _get_runtime_paths() -> tuple[Path, Path]:
-    """Return (writable_app_dir, bundled_resource_dir) for both source and PyInstaller .exe."""
     if getattr(sys, "frozen", False):
         app_dir = Path(sys.executable).resolve().parent
         res_dir = Path(getattr(sys, "_MEIPASS", app_dir))
@@ -27,7 +26,6 @@ def _get_runtime_paths() -> tuple[Path, Path]:
 
 
 def _open_app_window(url: str) -> None:
-    """Open URL in borderless desktop app mode via Edge/Chrome, or default browser."""
     browser_candidates = [
         Path(os.environ.get("PROGRAMFILES(X86)", ""))
         / "Microsoft/Edge/Application/msedge.exe",

@@ -8,7 +8,6 @@ import numpy as np
 from pydantic import BaseModel
 
 from parsa_core.inference.pool import InferenceEnginePool
-from parsa_core.pipeline import preprocess_to_nchw
 
 
 class YoloDetectionResult(BaseModel):
@@ -103,6 +102,8 @@ class MultiYoloEngine:
         prefer_gpu: bool = False,
     ) -> list[YoloDetectionResult]:
         """Preprocess image, run the selected YOLO ONNX model, and decode detections."""
+        from parsa_core.pipeline import preprocess_to_nchw
+
         engine = self.pool.get_or_load(
             model_id=model_id,
             model_path=model_path,
