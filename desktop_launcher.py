@@ -9,11 +9,6 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-import uvicorn
-
-from parsa_core.app import create_app, get_local_network_urls
-from parsa_core.config import Settings
-
 
 def _get_runtime_paths() -> tuple[Path, Path]:
     if getattr(sys, "frozen", False):
@@ -23,6 +18,29 @@ def _get_runtime_paths() -> tuple[Path, Path]:
         app_dir = Path(__file__).resolve().parent
         res_dir = app_dir
     return app_dir, res_dir
+
+
+def _ensure_standard_streams(app_dir: Path) -> None:
+    """Ensure sys.stdout and sys.stderr are valid streams in --noconsole .exe builds."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        stream = (app_dir / "parsa_ai.log").open("a", encoding="utf-8", buffering=1)
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
+_APP_DIR, _RES_DIR = _get_runtime_paths()
+_ensure_standard_streams(_APP_DIR)
+
+import uvicorn  # noqa: E402
+
+from parsa_core.app import create_app, get_local_network_urls  # noqa: E402
+from parsa_core.config import Settings  # noqa: E402
 
 
 def _open_app_window(url: str) -> None:
@@ -60,6 +78,7 @@ def _wait_for_server(health_url: str, timeout_sec: float = 15.0) -> bool:
 
 def main() -> None:
     app_dir, res_dir = _get_runtime_paths()
+    _ensure_standard_streams(app_dir)
     os.chdir(app_dir)
 
     packs_path = app_dir / "products"
@@ -85,6 +104,8 @@ def main() -> None:
         host=cfg.host,
         port=cfg.port,
         log_level="warning",
+        log_config=None,
+        use_colors=False,
         access_log=False,
     )
     server = uvicorn.Server(config)
