@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     debug: bool = False
     models_dir: str = "models"
     packs_dir: str = "products"
+    db_path: str = "parsa_ai.db"
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     model_config = SettingsConfigDict(

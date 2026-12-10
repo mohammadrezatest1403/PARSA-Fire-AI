@@ -1,7 +1,6 @@
 """Tests for core server health and info endpoints."""
 
 from fastapi.testclient import TestClient
-
 from parsa_core.app import create_app
 
 

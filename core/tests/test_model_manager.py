@@ -3,7 +3,6 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-
 from parsa_core.app import create_app
 from parsa_core.config import Settings
 from parsa_core.model_manager import ModelManager, ModelSpec, compute_sha256

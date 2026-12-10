@@ -3,13 +3,21 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from parsa_core.config import Settings, settings
+from parsa_core.edition_manager import EditionManager, PackEditionStatus
 from parsa_core.hardware import HardwareProfile, detect_hardware
 from parsa_core.model_manager import ModelManager, ModelStatus
-from parsa_core.pack_api import PackLoader, PackMetadata
+from parsa_core.pack_api import Edition, PackLoader, PackMetadata
+
+
+class EditionUpdateRequest(BaseModel):
+    """Payload for updating a pack's active edition."""
+
+    edition: Edition
 
 
 @asynccontextmanager
@@ -23,7 +31,12 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     """Create and configure the PARSA AI FastAPI application."""
     cfg = app_settings or settings
     model_manager = ModelManager(models_dir=cfg.models_dir)
-    pack_loader = PackLoader(packs_dir=cfg.packs_dir, model_manager=model_manager)
+    edition_manager = EditionManager(db_path=cfg.db_path)
+    pack_loader = PackLoader(
+        packs_dir=cfg.packs_dir,
+        model_manager=model_manager,
+        edition_gate=edition_manager.check_access,
+    )
 
     app = FastAPI(
         title=cfg.app_name,
@@ -32,6 +45,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.model_manager = model_manager
+    app.state.edition_manager = edition_manager
     app.state.pack_loader = pack_loader
 
     app.add_middleware(
@@ -74,5 +88,16 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/packs", response_model=list[PackMetadata], tags=["packs"])
     async def list_packs() -> list[PackMetadata]:
         return pack_loader.list_metadata()
+
+    @app.get("/api/v1/editions", response_model=list[PackEditionStatus], tags=["editions"])
+    async def list_editions() -> list[PackEditionStatus]:
+        pack_ids = [meta.pack_id for meta in pack_loader.list_metadata()]
+        return edition_manager.list_editions(pack_ids)
+
+    @app.put("/api/v1/editions/{pack_id}", response_model=PackEditionStatus, tags=["editions"])
+    async def update_edition(pack_id: str, payload: EditionUpdateRequest) -> PackEditionStatus:
+        if pack_loader.get_pack(pack_id) is None:
+            raise HTTPException(status_code=404, detail=f"Pack '{pack_id}' not found.")
+        return edition_manager.set_edition(pack_id, payload.edition)
 
     return app
