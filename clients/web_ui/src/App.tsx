@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
 import {
+  activateLicenseKey,
   analyzeVisionQA,
   fetchEditions,
   fetchHardware,
   fetchInfo,
   fetchPacks,
   fetchVisionQAModels,
+  generateProVisionReport,
   HardwareProfile,
   PackEditionStatus,
   PackMetadata,
   PlatformInfo,
-  setPackEdition,
-  synthesizeSpeechUrl,
-  testVisionQAPro,
+  ProVisionReport,
   VisionQAModelOption,
   VisionQAResponse
 } from "./api";
@@ -24,19 +24,18 @@ export default function App() {
   const [editions, setEditions] = useState<Record<string, "free" | "pro">>({});
   const [yoloModels, setYoloModels] = useState<VisionQAModelOption[]>([]);
   const [selectedModelId, setSelectedModelId] = useState<string>("auto");
-  const [adminKey, setAdminKey] = useState("parsa-dev-admin-key");
+
+  const [licenseInput, setLicenseInput] = useState("");
+  const [licenseSuccess, setLicenseSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [question, setQuestion] = useState("در این تصویر چه می‌بینی؟");
   const [qaResult, setQaResult] = useState<VisionQAResponse | null>(null);
-  const [proStatusMsg, setProStatusMsg] = useState<string | null>(null);
+  const [proReport, setProReport] = useState<ProVisionReport | null>(null);
   const [loadingQA, setLoadingQA] = useState(false);
-
-  const [autoSpeak, setAutoSpeak] = useState(true);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isListening, setIsListening] = useState(false);
+  const [loadingPro, setLoadingPro] = useState(false);
 
   async function loadDashboard() {
     try {
@@ -58,7 +57,7 @@ export default function App() {
       });
       setEditions(map);
     } catch {
-      setError("ارتباط با سرور PARSA AI (پورت 8765) برقرار نشد. مطمئن شوید بک‌اند در حال اجراست.");
+      setError("ارتباط با سرور PARSA AI برقرار نشد. مطمئن شوید برنامه در حال اجراست.");
     }
   }
 
@@ -66,67 +65,11 @@ export default function App() {
     loadDashboard();
   }, []);
 
-  async function speakPersianText(text: string) {
-    setIsSpeaking(true);
-    try {
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = "fa-IR";
-        utterance.onend = () => setIsSpeaking(false);
-        utterance.onerror = () => setIsSpeaking(false);
-        window.speechSynthesis.speak(utterance);
-      }
-      const audioUrl = await synthesizeSpeechUrl(text);
-      const audio = new Audio(audioUrl);
-      audio.onended = () => {
-        setIsSpeaking(false);
-        URL.revokeObjectURL(audioUrl);
-      };
-      await audio.play().catch(() => setIsSpeaking(false));
-    } catch {
-      setIsSpeaking(false);
-    }
-  }
-
-  function handleVoiceQuestion() {
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      setError("مرورگر شما از ورودی صوتی میکروفون پشتیبانی نمی‌کند (از Chrome یا Edge استفاده کنید).");
-      return;
-    }
-
-    const recognition = new SpeechRec();
-    recognition.lang = "fa-IR";
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-
-    setIsListening(true);
-    setError(null);
-
-    recognition.onresult = (event: any) => {
-      const transcript = event.results?.[0]?.[0]?.transcript;
-      if (transcript) {
-        setQuestion(transcript);
-      }
-      setIsListening(false);
-    };
-    recognition.onerror = () => {
-      setIsListening(false);
-      setError("خطا در دریافت صدا از میکروفون.");
-    };
-    recognition.onend = () => setIsListening(false);
-    recognition.start();
-  }
-
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] ?? null;
     setSelectedFile(file);
     setQaResult(null);
+    setProReport(null);
     if (file) {
       setPreviewUrl(URL.createObjectURL(file));
     } else {
@@ -134,16 +77,24 @@ export default function App() {
     }
   }
 
-  async function handleToggleEdition(packId: string) {
-    const current = editions[packId] ?? "free";
-    const next = current === "free" ? "pro" : "free";
+  async function handleActivateLicense(e: React.FormEvent) {
+    e.preventDefault();
+    if (!licenseInput.trim()) return;
     try {
       setError(null);
-      const updated = await setPackEdition(packId, next, adminKey);
-      setEditions((prev) => ({ ...prev, [packId]: updated.edition }));
-      setProStatusMsg(null);
+      setLicenseSuccess(null);
+      const updatedList = await activateLicenseKey(licenseInput.trim());
+      setEditions((prev) => {
+        const next = { ...prev };
+        updatedList.forEach((item) => {
+          next[item.pack_id] = item.edition;
+        });
+        return next;
+      });
+      setLicenseInput("");
+      setLicenseSuccess("نسخه حرفه‌ای (PRO) با موفقیت فعال شد!");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "خطا در تغییر نسخه");
+      setError(err instanceof Error ? err.message : "خطا در فعال‌سازی لایسنس");
     }
   }
 
@@ -155,9 +106,6 @@ export default function App() {
     try {
       const res = await analyzeVisionQA(selectedFile, question, selectedModelId);
       setQaResult(res);
-      if (autoSpeak) {
-        await speakPersianText(res.answer_fa);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در تحلیل تصویر");
     } finally {
@@ -165,9 +113,27 @@ export default function App() {
     }
   }
 
-  async function handleTestPro() {
-    const res = await testVisionQAPro();
-    setProStatusMsg(res.message);
+  async function handleProReport() {
+    setLoadingPro(true);
+    setError(null);
+    try {
+      const report = await generateProVisionReport(selectedFile, question, selectedModelId);
+      setProReport(report);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در دریافت گزارش Pro");
+    } finally {
+      setLoadingPro(false);
+    }
+  }
+
+  function downloadReportTxt(report: ProVisionReport) {
+    const blob = new Blob([report.report_text_fa], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "parsa-ai-pro-report.txt";
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   return (
@@ -178,11 +144,16 @@ export default function App() {
           <p>{info?.tagline ?? "هوش مصنوعی شخصی تو، روی دستگاه‌های خودت"}</p>
         </div>
         <span className={`badge ${info ? "online" : "offline"}`}>
-          {info ? `متصل • نسخه ${info.version}` : "قطع ارتباط با سرور"}
+          {info ? `آماده به کار • نسخه ${info.version}` : "قطع ارتباط با هسته"}
         </span>
       </header>
 
       {error && <div className="error-box">{error}</div>}
+      {licenseSuccess && (
+        <div className="result-box" style={{ marginBottom: 16 }}>
+          {licenseSuccess}
+        </div>
+      )}
 
       <div className="grid">
         <section className="card">
@@ -210,148 +181,122 @@ export default function App() {
                 </span>
               </div>
               <div className="stat-row">
-                <span className="muted">دستگاه پیشنهادی</span>
+                <span className="muted">موتور پردازشی</span>
                 <span className="badge online">{hardware.recommended_device.toUpperCase()}</span>
               </div>
             </>
           ) : (
-            <p className="muted">در حال دریافت اطلاعات سخت‌افزار...</p>
+            <p className="muted">در حال بررسی سخت‌افزار...</p>
           )}
         </section>
 
         <section className="card">
-          <h2>پک‌های قابلیت و مدیریت نسخه (Free / Pro)</h2>
-          <div style={{ marginBottom: 12 }}>
-            <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
-              کلید امنیتی مدیر (Admin Key) برای تغییر سطح دسترسی:
-            </label>
-            <input
-              type="password"
-              className="input-text"
-              value={adminKey}
-              onChange={(e) => setAdminKey(e.target.value)}
-              placeholder="کلید امنیتی مدیر..."
-            />
-          </div>
-          {packs.length === 0 ? (
-            <p className="muted">هیچ پکی بارگذاری نشده است.</p>
-          ) : (
-            packs.map((pack) => {
-              const activeEdition = editions[pack.pack_id] ?? "free";
-              return (
-                <div key={pack.pack_id} className="pack-item">
-                  <div>
-                    <strong>{pack.name}</strong>
-                    <div className="muted" style={{ fontSize: "0.82rem", marginTop: 4 }}>
-                      {pack.pack_id} • v{pack.version} • {pack.model_ids.length} مدل YOLO
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span className={`badge ${activeEdition === "pro" ? "pro" : ""}`}>
-                      {activeEdition.toUpperCase()}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => handleToggleEdition(pack.pack_id)}
-                    >
-                      تغییر به {activeEdition === "free" ? "PRO" : "FREE"}
-                    </button>
+          <h2>پک‌های نصب‌شده و فعال‌سازی لایسنس</h2>
+          {packs.map((pack) => {
+            const activeEdition = editions[pack.pack_id] ?? "free";
+            return (
+              <div key={pack.pack_id} className="pack-item" style={{ marginBottom: 14 }}>
+                <div>
+                  <strong>{pack.name}</strong>
+                  <div className="muted" style={{ fontSize: "0.82rem", marginTop: 4 }}>
+                    نسخه نرم‌افزار: {pack.version} • {pack.model_ids.length} موتور YOLO
                   </div>
                 </div>
-              );
-            })
-          )}
+                <span className={`badge ${activeEdition === "pro" ? "pro" : ""}`}>
+                  {activeEdition === "pro" ? "نسخه PRO فعال" : "نسخه FREE"}
+                </span>
+              </div>
+            );
+          })}
+
+          <form onSubmit={handleActivateLicense} style={{ display: "flex", gap: 8 }}>
+            <input
+              type="text"
+              className="input-text"
+              value={licenseInput}
+              onChange={(e) => setLicenseInput(e.target.value)}
+              placeholder="کد لایسنس Pro را وارد کنید (PARSA-...)"
+            />
+            <button type="submit" className="btn btn-primary" style={{ whiteSpace: "nowrap" }}>
+              فعال‌سازی
+            </button>
+          </form>
         </section>
       </div>
 
       <section className="card">
-        <h2>آزمایشگاه چندمدلی و سخنگوی بینایی فارسی (Voice + Multi-YOLO)</h2>
+        <h2>تحلیل هوشمند تصویر و پرسش و پاسخ فارسی</h2>
         <form className="qa-form" onSubmit={handleAnalyze}>
           <input type="file" accept="image/*" onChange={handleFileChange} />
           {previewUrl && <img src={previewUrl} alt="پیش‌نمایش" className="preview-img" />}
           <div>
             <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
-              انتخاب مدل YOLO:
+              انتخاب موتور تشخیص:
             </label>
             <select
               className="input-text"
               value={selectedModelId}
               onChange={(e) => setSelectedModelId(e.target.value)}
             >
-              <option value="auto">خودکار (بهترین مدل نصب‌شده متناسب با نسخه فعال)</option>
+              <option value="auto">خودکار (بهترین مدل نصب‌شده متناسب با لایسنس شما)</option>
               {yoloModels.map((m) => (
                 <option key={m.model_id} value={m.model_id}>
-                  {m.description_fa} — [{m.tier.toUpperCase()}] ({m.installed ? "نصب‌شده" : "نصب‌نشده"})
+                  {m.description_fa} ({m.installed ? "آماده" : "نصب‌نشده"})
                 </option>
               ))}
             </select>
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <input
-              type="text"
-              className="input-text"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="پرسش فارسی خود را بنویسید یا با میکروفون بگویید..."
-            />
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleVoiceQuestion}
-              disabled={isListening}
-              style={{ whiteSpace: "nowrap" }}
-            >
-              {isListening ? "در حال شنیدن..." : "پرسش صوتی 🎙️"}
-            </button>
-          </div>
-
-          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.9rem" }}>
-            <input
-              type="checkbox"
-              checked={autoSpeak}
-              onChange={(e) => setAutoSpeak(e.target.checked)}
-            />
-            <span>پخش صوتی خودکار پاسخ مدل (ویس فارسی)</span>
-          </label>
-
+          <input
+            type="text"
+            className="input-text"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder="پرسش فارسی خود را درباره تصویر بنویسید..."
+          />
           <div className="actions-row">
             <button
               type="submit"
               className="btn btn-primary"
               disabled={!selectedFile || loadingQA}
             >
-              {loadingQA ? "در حال تحلیل..." : "تحلیل تصویر"}
+              {loadingQA ? "در حال پردازش..." : "تحلیل تصویر (استاندارد)"}
             </button>
-            <button type="button" className="btn btn-secondary" onClick={handleTestPro}>
-              تست دسترسی مسیر Pro
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleProReport}
+              disabled={loadingPro}
+            >
+              {loadingPro ? "در حال تولید گزارش..." : "گزارش تحلیلی جامع (ویژه Pro)"}
             </button>
           </div>
         </form>
 
-        {proStatusMsg && (
-          <div className="result-box" style={{ borderColor: "rgba(245, 158, 11, 0.5)" }}>
-            <strong>نتیجه تست Pro:</strong> {proStatusMsg}
+        {qaResult && (
+          <div className="result-box">
+            <div><strong>نتیجه تحلیل:</strong> {qaResult.answer_fa}</div>
+            <div className="muted" style={{ fontSize: "0.85rem", marginTop: 8 }}>
+              مدل: {qaResult.selected_model_id ?? "تحلیل پایه"} • ابعاد: {qaResult.image_width}×{qaResult.image_height} • زمان پردازش: {qaResult.elapsed_ms} ms
+            </div>
           </div>
         )}
 
-        {qaResult && (
-          <div className="result-box">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-              <div><strong>پاسخ فارسی:</strong> {qaResult.answer_fa}</div>
+        {proReport && (
+          <div className="result-box" style={{ borderColor: "rgba(245, 158, 11, 0.55)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <strong>{proReport.executive_summary_fa}</strong>
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => speakPersianText(qaResult.answer_fa)}
-                disabled={isSpeaking}
+                onClick={() => downloadReportTxt(proReport)}
                 style={{ whiteSpace: "nowrap" }}
               >
-                {isSpeaking ? "در حال پخش..." : "پخش صدا 🔊"}
+                دانلود فایل گزارش (.txt)
               </button>
             </div>
-            <div className="muted" style={{ fontSize: "0.85rem", marginTop: 8 }}>
-              مدل فعال: {qaResult.selected_model_id ?? "تحلیل پایه"} • ابعاد: {qaResult.image_width}×{qaResult.image_height} • حالت: {qaResult.inference_mode} • زمان: {qaResult.elapsed_ms} ms
-            </div>
+            <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", marginTop: 10, fontSize: "0.88rem" }}>
+              {proReport.report_text_fa}
+            </pre>
           </div>
         )}
       </section>

@@ -5,6 +5,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from parsa_core.db import SQLiteDatabase
+from parsa_core.edition_manager.license import verify_license_key
 from parsa_core.pack_api.contract import Edition
 
 
@@ -47,6 +48,23 @@ class EditionManager:
             )
             conn.commit()
         return PackEditionStatus(pack_id=pack_id, edition=edition)
+
+    def activate_license(
+        self,
+        license_key: str,
+        secret: str,
+        available_pack_ids: list[str],
+    ) -> list[PackEditionStatus]:
+        """Verify an offline license key and unlock PRO for matching pack(s)."""
+        target_pack = verify_license_key(license_key, secret)
+        if target_pack == "ALL":
+            targets = available_pack_ids
+        else:
+            if target_pack not in available_pack_ids:
+                raise ValueError(f"پک '{target_pack}' در این نصب فعال نیست.")
+            targets = [target_pack]
+
+        return [self.set_edition(pid, Edition.PRO) for pid in targets]
 
     def check_access(self, pack_id: str, required_edition: Edition) -> bool:
         """Core gate function: FREE is always allowed; PRO requires PRO entitlement."""

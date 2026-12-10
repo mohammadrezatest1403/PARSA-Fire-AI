@@ -3,14 +3,15 @@
 import secrets
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from parsa_core.audio import AudioCapabilities, OfflineTTSEngine, SpeechRequest
 from parsa_core.config import Settings, settings
 from parsa_core.edition_manager import EditionManager, PackEditionStatus
 from parsa_core.hardware import HardwareProfile, detect_hardware
@@ -19,9 +20,15 @@ from parsa_core.pack_api import Edition, PackLoader, PackMetadata
 
 
 class EditionUpdateRequest(BaseModel):
-    """Payload for updating a pack's active edition."""
+    """Payload for admin edition update."""
 
     edition: Edition
+
+
+class LicenseActivateRequest(BaseModel):
+    """Payload for customer offline Pro license activation."""
+
+    license_key: str
 
 
 @asynccontextmanager
@@ -36,7 +43,6 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     cfg = app_settings or settings
     model_manager = ModelManager(models_dir=cfg.models_dir)
     edition_manager = EditionManager(db_path=cfg.db_path)
-    tts_engine = OfflineTTSEngine(models_dir=cfg.models_dir)
     pack_loader = PackLoader(
         packs_dir=cfg.packs_dir,
         model_manager=model_manager,
@@ -51,7 +57,6 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     )
     app.state.model_manager = model_manager
     app.state.edition_manager = edition_manager
-    app.state.tts_engine = tts_engine
     app.state.pack_loader = pack_loader
 
     app.add_middleware(
@@ -91,27 +96,6 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def system_models() -> list[ModelStatus]:
         return model_manager.list_models()
 
-    @app.get("/api/v1/audio/status", response_model=AudioCapabilities, tags=["audio"])
-    async def audio_status() -> AudioCapabilities:
-        return tts_engine.get_capabilities()
-
-    @app.post("/api/v1/audio/speak", tags=["audio"])
-    async def audio_speak(payload: SpeechRequest) -> Response:
-        try:
-            wav_bytes, backend_used = tts_engine.speak(
-                text=payload.text,
-                lang=payload.lang,
-                rate=payload.rate,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        return Response(
-            content=wav_bytes,
-            media_type="audio/wav",
-            headers={"X-TTS-Backend": backend_used},
-        )
-
     @app.get("/api/v1/packs", response_model=list[PackMetadata], tags=["packs"])
     async def list_packs() -> list[PackMetadata]:
         return pack_loader.list_metadata()
@@ -120,6 +104,22 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def list_editions() -> list[PackEditionStatus]:
         pack_ids = [meta.pack_id for meta in pack_loader.list_metadata()]
         return edition_manager.list_editions(pack_ids)
+
+    @app.post(
+        "/api/v1/editions/activate",
+        response_model=list[PackEditionStatus],
+        tags=["editions"],
+    )
+    async def activate_license(payload: LicenseActivateRequest) -> list[PackEditionStatus]:
+        pack_ids = [meta.pack_id for meta in pack_loader.list_metadata()]
+        try:
+            return edition_manager.activate_license(
+                license_key=payload.license_key,
+                secret=cfg.license_secret,
+                available_pack_ids=pack_ids,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.put("/api/v1/editions/{pack_id}", response_model=PackEditionStatus, tags=["editions"])
     async def update_edition(
@@ -135,5 +135,21 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         if pack_loader.get_pack(pack_id) is None:
             raise HTTPException(status_code=404, detail=f"Pack '{pack_id}' not found.")
         return edition_manager.set_edition(pack_id, payload.edition)
+
+    # Serve compiled React Web UI directly so production needs zero Node.js runtime
+    dist_dir = Path(cfg.web_dist_dir)
+    if not dist_dir.is_dir() and Path("web_dist").is_dir():
+        dist_dir = Path("web_dist")
+
+    index_file = dist_dir / "index.html"
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web_assets")
+
+    if index_file.is_file():
+
+        @app.get("/", include_in_schema=False)
+        async def serve_spa_root() -> FileResponse:
+            return FileResponse(str(index_file))
 
     return app

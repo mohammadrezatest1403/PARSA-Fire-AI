@@ -1,4 +1,5 @@
-const API_BASE = "http://127.0.0.1:8765";
+const API_BASE =
+  window.location.port === "8765" ? "" : "http://127.0.0.1:8765";
 
 export interface PlatformInfo {
   name: string;
@@ -71,6 +72,20 @@ export interface VisionQAResponse {
   elapsed_ms: number;
 }
 
+export interface ProVisionReport {
+  pack_id: string;
+  edition: string;
+  total_objects: number;
+  counts_by_label_fa: Record<string, number>;
+  average_confidence: number;
+  lighting_status: string;
+  resolution: string;
+  selected_model_id: string | null;
+  executive_summary_fa: string;
+  report_text_fa: string;
+  elapsed_ms: number;
+}
+
 export async function fetchInfo(): Promise<PlatformInfo> {
   const res = await fetch(`${API_BASE}/api/v1/info`);
   if (!res.ok) throw new Error("خطا در دریافت اطلاعات هسته");
@@ -101,22 +116,17 @@ export async function fetchVisionQAModels(): Promise<VisionQAModelOption[]> {
   return res.json();
 }
 
-export async function setPackEdition(
-  packId: string,
-  edition: "free" | "pro",
-  adminKey: string
-): Promise<PackEditionStatus> {
-  const res = await fetch(`${API_BASE}/api/v1/editions/${packId}`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Admin-Key": adminKey
-    },
-    body: JSON.stringify({ edition })
+export async function activateLicenseKey(
+  licenseKey: string
+): Promise<PackEditionStatus[]> {
+  const res = await fetch(`${API_BASE}/api/v1/editions/activate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ license_key: licenseKey })
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "خطا در تغییر نسخه پک" }));
-    throw new Error(err.detail || "خطا در تغییر نسخه پک");
+    const err = await res.json().catch(() => ({ detail: "کد لایسنس نامعتبر است" }));
+    throw new Error(err.detail || "کد لایسنس نامعتبر است");
   }
   return res.json();
 }
@@ -142,24 +152,25 @@ export async function analyzeVisionQA(
   return res.json();
 }
 
-export async function testVisionQAPro(): Promise<{ ok: boolean; message: string }> {
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_vision_qa/analyze-pro`, {
-    method: "POST"
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.ok) {
-    return { ok: true, message: "دسترسی Pro تأیید شد (pro_ready)" };
+export async function generateProVisionReport(
+  file: File | null,
+  question: string,
+  modelId: string = "auto"
+): Promise<ProVisionReport> {
+  const formData = new FormData();
+  if (file) {
+    formData.append("image", file);
   }
-  return { ok: false, message: data.detail || "دسترسی Pro مسدود است (403)" };
-}
+  formData.append("question", question);
+  formData.append("model_id", modelId);
 
-export async function synthesizeSpeechUrl(text: string): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/v1/audio/speak`, {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_vision_qa/analyze-pro`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, lang: "fa", rate: 1.0 })
+    body: formData
   });
-  if (!res.ok) throw new Error("خطا در تولید صدای پاسخ");
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "این قابلیت مخصوص نسخه Pro است" }));
+    throw new Error(err.detail || "این قابلیت مخصوص نسخه Pro است");
+  }
+  return res.json();
 }

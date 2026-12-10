@@ -1,6 +1,7 @@
-"""Reference Pack implementation: pack_vision_qa with Multi-YOLO support."""
+"""Reference Pack implementation: pack_vision_qa with Free/Pro commercial tiers."""
 
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Annotated
 
@@ -55,6 +56,22 @@ class VisionQAOutput(BaseModel):
     elapsed_ms: float
 
 
+class ProVisionReport(BaseModel):
+    """Detailed analytical report unlocked exclusively in Pro edition."""
+
+    pack_id: str
+    edition: str
+    total_objects: int
+    counts_by_label_fa: dict[str, int]
+    average_confidence: float
+    lighting_status: str
+    resolution: str
+    selected_model_id: str | None
+    executive_summary_fa: str
+    report_text_fa: str
+    elapsed_ms: float
+
+
 def _build_persian_answer(
     question: str,
     width: int,
@@ -78,17 +95,16 @@ def _build_persian_answer(
         )
     return (
         f"پاسخ به «{question}»: تصویر با ابعاد {width}x{height} پیکسل و نور {lighting} "
-        "دریافت و تحلیل پایه شد. برای تشخیص دقیق اشیا، حداقل یکی از مدل‌های YOLO "
-        "را در پوشه models/pack_vision_qa قرار دهید."
+        "دریافت و تحلیل پایه شد. برای تشخیص دقیق اشیا، مدل yolov8n.onnx را نصب کنید."
     )
 
 
 class VisionQAPack(PackInterface):
-    """Reference capability pack supporting multiple YOLO ONNX models and Free/Pro tiers."""
+    """Reference capability pack with Free standard analysis and Pro analytical reporting."""
 
     pack_id = "pack_vision_qa"
-    name = "پرسش و پاسخ بینایی فارسی (Multi-YOLO Vision QA)"
-    version = "0.3.0"
+    name = "پرسش و پاسخ بینایی فارسی (Vision QA)"
+    version = "1.0.0"
     task_type = TaskType.QA
     supported_editions = [Edition.FREE, Edition.PRO]
     input_schema = VisionQAInput
@@ -101,7 +117,7 @@ class VisionQAPack(PackInterface):
             version="8.0.0",
             task_family="object_detection",
             tier="free",
-            description_fa="YOLOv8 Nano — سریع و سبک (مناسب CPU و گوشی)",
+            description_fa="YOLOv8 Nano — سریع و سبک (نسخه رایگان)",
         ),
         ModelSpec(
             model_id="yolo11n-detector",
@@ -110,7 +126,7 @@ class VisionQAPack(PackInterface):
             version="11.0.0",
             task_family="object_detection",
             tier="free",
-            description_fa="YOLO11 Nano — نسل جدید سبک با دقت بالاتر",
+            description_fa="YOLO11 Nano — نسل جدید سبک (نسخه رایگان)",
         ),
         ModelSpec(
             model_id="yolov8s-detector",
@@ -148,7 +164,6 @@ class VisionQAPack(PackInterface):
         requested_model_id: str | None,
         free_vs_pro_gate: EditionGateFn,
     ) -> ModelSpec | None:
-        """Select requested model (enforcing Pro gate) or pick best available installed model."""
         if requested_model_id and requested_model_id != "auto":
             spec = self._spec_map.get(requested_model_id)
             if spec is None:
@@ -159,7 +174,7 @@ class VisionQAPack(PackInterface):
             if spec.tier == "pro" and not free_vs_pro_gate(self.pack_id, Edition.PRO):
                 raise HTTPException(
                     status_code=403,
-                    detail=f"استفاده از مدل دقیق «{spec.model_id}» نیازمند نسخه Pro است.",
+                    detail=f"استفاده از مدل دقیق «{spec.model_id}» نیازمند لایسنس Pro است.",
                 )
             if not self._detector.is_model_available(spec.filename):
                 raise HTTPException(
@@ -168,7 +183,6 @@ class VisionQAPack(PackInterface):
                 )
             return spec
 
-        # Priority order: Pro models first (if Pro is active), then Free models
         has_pro = free_vs_pro_gate(self.pack_id, Edition.PRO)
         priority_ids = [
             "yolo11s-detector",
@@ -262,14 +276,102 @@ class VisionQAPack(PackInterface):
                 elapsed_ms=elapsed_ms,
             )
 
-        @router.post("/analyze-pro")
-        async def analyze_pro() -> dict[str, str]:
+        @router.post("/analyze-pro", response_model=ProVisionReport)
+        async def analyze_pro_report(
+            image: Annotated[UploadFile | None, File()] = None,
+            question: Annotated[str, Form()] = "گزارش جامع تحلیلی تصویر",
+            model_id: Annotated[str, Form()] = "auto",
+        ) -> ProVisionReport:
             if not free_vs_pro_gate(self.pack_id, Edition.PRO):
                 raise HTTPException(
                     status_code=403,
-                    detail="این قابلیت مخصوص نسخه Pro پک Vision QA است.",
+                    detail="این قابلیت مخصوص نسخه Pro است. لطفاً کد لایسنس خود را فعال کنید.",
                 )
-            return {"status": "pro_ready"}
+
+            start = time.perf_counter()
+            if image is None:
+                return ProVisionReport(
+                    pack_id=self.pack_id,
+                    edition="pro",
+                    total_objects=0,
+                    counts_by_label_fa={},
+                    average_confidence=0.0,
+                    lighting_status="نامشخص",
+                    resolution="0x0",
+                    selected_model_id=None,
+                    executive_summary_fa="نسخه Pro فعال است. برای دریافت گزارش کامل، تصویر ارسال کنید.",
+                    report_text_fa="گزارش وضعیت: لایسنس Pro پک Vision QA فعال و آماده بهره‌برداری است.",
+                    elapsed_ms=round((time.perf_counter() - start) * 1000, 2),
+                )
+
+            raw_bytes = await image.read()
+            try:
+                img_bgr = decode_image_bytes(raw_bytes)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+            selected_spec = self._resolve_model(model_id, free_vs_pro_gate)
+            height, width = img_bgr.shape[:2]
+            brightness = float(np.mean(img_bgr))
+            lighting = "روشن" if brightness >= 140 else ("تاریک" if brightness < 70 else "متعادل")
+
+            detected: list[DetectedObject] = []
+            selected_id: str | None = None
+            if selected_spec is not None:
+                selected_id = selected_spec.model_id
+                hits = self._detector.detect_with_model(
+                    model_id=selected_spec.model_id,
+                    filename=selected_spec.filename,
+                    image_bgr=img_bgr,
+                    conf_threshold=0.30,
+                )
+                detected = [
+                    DetectedObject(
+                        label_en=h.label_en,
+                        label_fa=h.label_fa,
+                        confidence=h.confidence,
+                    )
+                    for h in hits
+                ]
+
+            counts = dict(Counter(obj.label_fa for obj in detected))
+            avg_conf = (
+                round(sum(o.confidence for o in detected) / len(detected), 3)
+                if detected
+                else 0.0
+            )
+            counts_summary = (
+                " | ".join(f"{k}: {v} عدد" for k, v in counts.items())
+                if counts
+                else "موردی یافت نشد"
+            )
+            exec_summary = (
+                f"تحلیل تخصصی Pro ({width}x{height}، نور {lighting}): "
+                f"مجموعاً {len(detected)} شیء شناسایی شد ({counts_summary})."
+            )
+            report_text = (
+                f"=== گزارش تحلیلی PARSA AI Pro ===\n"
+                f"پرسش: {question}\n"
+                f"ابعاد تصویر: {width}x{height} پیکسل | وضعیت نور: {lighting}\n"
+                f"مدل پردازشی: {selected_id or 'تحلیل پایه'}\n"
+                f"تعداد کل اشیا: {len(detected)} | میانگین اطمینان: {int(avg_conf * 100)}%\n"
+                f"تفکیک اقلام: {counts_summary}\n"
+            )
+            elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
+
+            return ProVisionReport(
+                pack_id=self.pack_id,
+                edition="pro",
+                total_objects=len(detected),
+                counts_by_label_fa=counts,
+                average_confidence=avg_conf,
+                lighting_status=lighting,
+                resolution=f"{width}x{height}",
+                selected_model_id=selected_id,
+                executive_summary_fa=exec_summary,
+                report_text_fa=report_text,
+                elapsed_ms=elapsed_ms,
+            )
 
         return router
 
