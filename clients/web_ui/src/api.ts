@@ -45,6 +45,14 @@ export interface PackEditionStatus {
   edition: "free" | "pro";
 }
 
+export interface VisionQAModelOption {
+  model_id: string;
+  filename: string;
+  tier: "free" | "pro";
+  description_fa: string;
+  installed: boolean;
+}
+
 export interface DetectedObject {
   label_en: string;
   label_fa: string;
@@ -59,6 +67,7 @@ export interface VisionQAResponse {
   image_height: number;
   detected_objects: DetectedObject[];
   inference_mode: string;
+  selected_model_id: string | null;
   elapsed_ms: number;
 }
 
@@ -86,6 +95,12 @@ export async function fetchEditions(): Promise<PackEditionStatus[]> {
   return res.json();
 }
 
+export async function fetchVisionQAModels(): Promise<VisionQAModelOption[]> {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_vision_qa/models`);
+  if (!res.ok) throw new Error("خطا در دریافت لیست مدل‌های YOLO");
+  return res.json();
+}
+
 export async function setPackEdition(
   packId: string,
   edition: "free" | "pro",
@@ -108,11 +123,13 @@ export async function setPackEdition(
 
 export async function analyzeVisionQA(
   file: File,
-  question: string
+  question: string,
+  modelId: string = "auto"
 ): Promise<VisionQAResponse> {
   const formData = new FormData();
   formData.append("image", file);
   formData.append("question", question);
+  formData.append("model_id", modelId);
 
   const res = await fetch(`${API_BASE}/api/v1/packs/pack_vision_qa/analyze`, {
     method: "POST",

@@ -5,12 +5,14 @@ import {
   fetchHardware,
   fetchInfo,
   fetchPacks,
+  fetchVisionQAModels,
   HardwareProfile,
   PackEditionStatus,
   PackMetadata,
   PlatformInfo,
   setPackEdition,
   testVisionQAPro,
+  VisionQAModelOption,
   VisionQAResponse
 } from "./api";
 
@@ -19,6 +21,8 @@ export default function App() {
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [packs, setPacks] = useState<PackMetadata[]>([]);
   const [editions, setEditions] = useState<Record<string, "free" | "pro">>({});
+  const [yoloModels, setYoloModels] = useState<VisionQAModelOption[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState<string>("auto");
   const [adminKey, setAdminKey] = useState("parsa-dev-admin-key");
   const [error, setError] = useState<string | null>(null);
 
@@ -32,15 +36,17 @@ export default function App() {
   async function loadDashboard() {
     try {
       setError(null);
-      const [infoData, hwData, packsData, editionsData] = await Promise.all([
+      const [infoData, hwData, packsData, editionsData, modelsData] = await Promise.all([
         fetchInfo(),
         fetchHardware(),
         fetchPacks(),
-        fetchEditions()
+        fetchEditions(),
+        fetchVisionQAModels().catch(() => [])
       ]);
       setInfo(infoData);
       setHardware(hwData);
       setPacks(packsData);
+      setYoloModels(modelsData);
       const map: Record<string, "free" | "pro"> = {};
       editionsData.forEach((item: PackEditionStatus) => {
         map[item.pack_id] = item.edition;
@@ -85,7 +91,7 @@ export default function App() {
     setLoadingQA(true);
     setError(null);
     try {
-      const res = await analyzeVisionQA(selectedFile, question);
+      const res = await analyzeVisionQA(selectedFile, question, selectedModelId);
       setQaResult(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در تحلیل تصویر");
@@ -172,7 +178,7 @@ export default function App() {
                   <div>
                     <strong>{pack.name}</strong>
                     <div className="muted" style={{ fontSize: "0.82rem", marginTop: 4 }}>
-                      {pack.pack_id} • v{pack.version}
+                      {pack.pack_id} • v{pack.version} • {pack.model_ids.length} مدل YOLO
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -195,10 +201,27 @@ export default function App() {
       </div>
 
       <section className="card">
-        <h2>آزمایشگاه پک پرسش و پاسخ بینایی فارسی (pack_vision_qa)</h2>
+        <h2>آزمایشگاه چندمدلی بینایی فارسی (Multi-YOLO Vision QA)</h2>
         <form className="qa-form" onSubmit={handleAnalyze}>
           <input type="file" accept="image/*" onChange={handleFileChange} />
           {previewUrl && <img src={previewUrl} alt="پیش‌نمایش" className="preview-img" />}
+          <div>
+            <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
+              انتخاب مدل YOLO:
+            </label>
+            <select
+              className="input-text"
+              value={selectedModelId}
+              onChange={(e) => setSelectedModelId(e.target.value)}
+            >
+              <option value="auto">خودکار (بهترین مدل نصب‌شده متناسب با نسخه فعال)</option>
+              {yoloModels.map((m) => (
+                <option key={m.model_id} value={m.model_id}>
+                  {m.description_fa} — [{m.tier.toUpperCase()}] ({m.installed ? "نصب‌شده" : "نصب‌نشده"})
+                </option>
+              ))}
+            </select>
+          </div>
           <input
             type="text"
             className="input-text"
@@ -212,7 +235,7 @@ export default function App() {
               className="btn btn-primary"
               disabled={!selectedFile || loadingQA}
             >
-              {loadingQA ? "در حال تحلیل..." : "تحلیل تصویر (نسخه Free)"}
+              {loadingQA ? "در حال تحلیل..." : "تحلیل تصویر"}
             </button>
             <button type="button" className="btn btn-secondary" onClick={handleTestPro}>
               تست دسترسی مسیر Pro
@@ -230,7 +253,7 @@ export default function App() {
           <div className="result-box">
             <div><strong>پاسخ فارسی:</strong> {qaResult.answer_fa}</div>
             <div className="muted" style={{ fontSize: "0.85rem", marginTop: 8 }}>
-              ابعاد: {qaResult.image_width}×{qaResult.image_height} • حالت: {qaResult.inference_mode} • زمان: {qaResult.elapsed_ms} ms
+              مدل فعال: {qaResult.selected_model_id ?? "تحلیل پایه"} • ابعاد: {qaResult.image_width}×{qaResult.image_height} • حالت: {qaResult.inference_mode} • زمان: {qaResult.elapsed_ms} ms
             </div>
           </div>
         )}

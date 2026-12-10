@@ -1,14 +1,15 @@
-"""YOLOv8 ONNX object detector built on PARSA Core inference and pipeline."""
+"""YOLOv8/YOLO11 ONNX multi-model detector built on PARSA Core inference."""
 
 from pathlib import Path
 
-import cv2
 import numpy as np
-from parsa_core.inference import ONNXInferenceEngine
-from parsa_core.pipeline import preprocess_to_nchw
+from parsa_core.inference import MultiYoloEngine, decode_yolo_tensor
 from pydantic import BaseModel
 
-from products.pack_vision_qa.labels_fa import get_class_name_en, translate_label_fa
+from products.pack_vision_qa.labels_fa import (
+    COCO_CLASSES_EN,
+    translate_label_fa,
+)
 
 
 class YoloDetection(BaseModel):
@@ -26,78 +27,64 @@ def decode_yolov8_output(
     iou_threshold: float = 0.45,
     num_classes: int = 80,
 ) -> list[YoloDetection]:
-    """Decode standard YOLOv8 ONNX output tensor of shape (1, 4 + num_classes, N)."""
-    preds = np.squeeze(raw_output, axis=0)
-    if preds.ndim != 2:
-        return []
-
-    expected_channels = 4 + num_classes
-    if preds.shape[0] == expected_channels and preds.shape[1] != expected_channels:
-        preds = preds.T
-    elif preds.shape[0] < preds.shape[1]:
-        preds = preds.T
-
-    if preds.shape[1] <= 4:
-        return []
-
-    boxes_xywh: list[list[int]] = []
-    confidences: list[float] = []
-    class_ids: list[int] = []
-
-    for row in preds:
-        class_scores = row[4:]
-        class_id = int(np.argmax(class_scores))
-        confidence = float(class_scores[class_id])
-        if confidence < conf_threshold:
-            continue
-
-        cx, cy, w, h = row[0], row[1], row[2], row[3]
-        x = int(cx - w / 2)
-        y = int(cy - h / 2)
-        boxes_xywh.append([x, y, int(w), int(h)])
-        confidences.append(confidence)
-        class_ids.append(class_id)
-
-    if not boxes_xywh:
-        return []
-
-    indices = cv2.dnn.NMSBoxes(boxes_xywh, confidences, conf_threshold, iou_threshold)
-    if len(indices) == 0:
-        return []
-
-    detections: list[YoloDetection] = []
-    for idx in np.asarray(indices).flatten():
-        label_en = get_class_name_en(class_ids[int(idx)])
-        detections.append(
-            YoloDetection(
-                label_en=label_en,
-                label_fa=translate_label_fa(label_en),
-                confidence=round(confidences[int(idx)], 3),
-                bbox_xywh=boxes_xywh[int(idx)],
-            )
+    """Decode standard YOLOv8/YOLO11 ONNX output tensor of shape (1, 4 + num_classes, N)."""
+    class_list = (
+        COCO_CLASSES_EN
+        if num_classes == len(COCO_CLASSES_EN)
+        else [f"class_{i}" for i in range(num_classes)]
+    )
+    decoded = decode_yolo_tensor(
+        raw_output=raw_output,
+        class_names_en=class_list,
+        translate_fn=translate_label_fa,
+        conf_threshold=conf_threshold,
+        iou_threshold=iou_threshold,
+    )
+    return [
+        YoloDetection(
+            label_en=item.label_en,
+            label_fa=item.label_fa,
+            confidence=item.confidence,
+            bbox_xywh=item.bbox_xywh,
         )
-    return detections
+        for item in decoded
+    ]
 
 
-class YoloV8ONNXDetector:
-    """Lazy-loading YOLOv8 ONNX detector using Core's ONNXInferenceEngine."""
+class MultiYoloVisionDetector:
+    """Selects and executes among multiple registered YOLO ONNX models."""
 
-    def __init__(self, model_path: str | Path, prefer_gpu: bool = False) -> None:
-        self.model_path = Path(model_path)
-        self._engine = ONNXInferenceEngine(self.model_path, prefer_gpu=prefer_gpu)
+    def __init__(self, models_dir: str | Path, prefer_gpu: bool = False) -> None:
+        self.models_dir = Path(models_dir)
+        self.prefer_gpu = prefer_gpu
+        self._engine = MultiYoloEngine()
 
-    @property
-    def is_available(self) -> bool:
-        return self.model_path.is_file()
+    def is_model_available(self, filename: str) -> bool:
+        return (self.models_dir / filename).is_file()
 
-    def detect(
+    def detect_with_model(
         self,
+        model_id: str,
+        filename: str,
         image_bgr: np.ndarray,
         conf_threshold: float = 0.35,
     ) -> list[YoloDetection]:
-        if not self._engine.is_loaded:
-            self._engine.load()
-        tensor = preprocess_to_nchw(image_bgr, target_size=(640, 640), normalize=True)
-        outputs = self._engine.predict({"images": tensor})
-        first_tensor = next(iter(outputs.values()))
-        return decode_yolov8_output(first_tensor, conf_threshold=conf_threshold)
+        model_path = self.models_dir / filename
+        decoded = self._engine.detect(
+            model_id=model_id,
+            model_path=model_path,
+            image_bgr=image_bgr,
+            class_names_en=COCO_CLASSES_EN,
+            translate_fn=translate_label_fa,
+            conf_threshold=conf_threshold,
+            prefer_gpu=self.prefer_gpu,
+        )
+        return [
+            YoloDetection(
+                label_en=item.label_en,
+                label_fa=item.label_fa,
+                confidence=item.confidence,
+                bbox_xywh=item.bbox_xywh,
+            )
+            for item in decoded
+        ]

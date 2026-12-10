@@ -1,4 +1,4 @@
-"""Reference Pack implementation: pack_vision_qa (Persian Vision QA)."""
+"""Reference Pack implementation: pack_vision_qa with Multi-YOLO support."""
 
 import time
 from pathlib import Path
@@ -7,12 +7,13 @@ from typing import Annotated
 import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from parsa_core.config import settings
+from parsa_core.hardware import detect_hardware
 from parsa_core.model_manager import ModelSpec
 from parsa_core.pack_api import Edition, EditionGateFn, PackInterface, TaskType
 from parsa_core.pipeline import decode_image_bytes
 from pydantic import BaseModel
 
-from products.pack_vision_qa.yolo_onnx import YoloV8ONNXDetector
+from products.pack_vision_qa.yolo_onnx import MultiYoloVisionDetector
 
 
 class DetectedObject(BaseModel):
@@ -23,10 +24,21 @@ class DetectedObject(BaseModel):
     confidence: float
 
 
+class VisionQAModelOption(BaseModel):
+    """Describes a registered YOLO model option inside pack_vision_qa."""
+
+    model_id: str
+    filename: str
+    tier: str
+    description_fa: str
+    installed: bool
+
+
 class VisionQAInput(BaseModel):
     """Input metadata schema for Vision QA."""
 
     question: str = "در این تصویر چه می‌بینی؟"
+    model_id: str = "auto"
 
 
 class VisionQAOutput(BaseModel):
@@ -39,6 +51,7 @@ class VisionQAOutput(BaseModel):
     image_height: int
     detected_objects: list[DetectedObject]
     inference_mode: str
+    selected_model_id: str | None = None
     elapsed_ms: float
 
 
@@ -48,34 +61,34 @@ def _build_persian_answer(
     height: int,
     brightness: float,
     objects: list[DetectedObject],
-    has_model: bool,
+    selected_model: str | None,
 ) -> str:
     """Generate a clear Persian response based on image stats and detected objects."""
     lighting = "روشن" if brightness >= 140 else ("تاریک" if brightness < 70 else "متعادل")
     if objects:
         names = "، ".join(f"{obj.label_fa} ({int(obj.confidence * 100)}%)" for obj in objects)
         return (
-            f"پاسخ به «{question}»: در این تصویر ({width}x{height} پیکسل، نور {lighting}) "
-            f"موارد زیر شناسایی شد: {names}."
+            f"پاسخ به «{question}» با مدل {selected_model}: در این تصویر "
+            f"({width}x{height} پیکسل، نور {lighting}) موارد زیر شناسایی شد: {names}."
         )
-    if has_model:
+    if selected_model is not None:
         return (
             f"پاسخ به «{question}»: تصویر ({width}x{height} پیکسل، نور {lighting}) با مدل "
-            "YOLOv8 بررسی شد اما شیء مشخصی با اطمینان کافی یافت نشد."
+            f"{selected_model} بررسی شد اما شیء مشخصی با اطمینان کافی یافت نشد."
         )
     return (
         f"پاسخ به «{question}»: تصویر با ابعاد {width}x{height} پیکسل و نور {lighting} "
-        "دریافت و تحلیل پایه شد. برای تشخیص دقیق اشیا، فایل مدل yolov8n.onnx را "
-        "در پوشه models/pack_vision_qa قرار دهید."
+        "دریافت و تحلیل پایه شد. برای تشخیص دقیق اشیا، حداقل یکی از مدل‌های YOLO "
+        "را در پوشه models/pack_vision_qa قرار دهید."
     )
 
 
 class VisionQAPack(PackInterface):
-    """Reference capability pack proving the Base + Pack + Edition architecture."""
+    """Reference capability pack supporting multiple YOLO ONNX models and Free/Pro tiers."""
 
     pack_id = "pack_vision_qa"
-    name = "پرسش و پاسخ بینایی فارسی (Vision QA)"
-    version = "0.2.0"
+    name = "پرسش و پاسخ بینایی فارسی (Multi-YOLO Vision QA)"
+    version = "0.3.0"
     task_type = TaskType.QA
     supported_editions = [Edition.FREE, Edition.PRO]
     input_schema = VisionQAInput
@@ -86,20 +99,113 @@ class VisionQAPack(PackInterface):
             filename="yolov8n.onnx",
             pack_id="pack_vision_qa",
             version="8.0.0",
+            task_family="object_detection",
+            tier="free",
+            description_fa="YOLOv8 Nano — سریع و سبک (مناسب CPU و گوشی)",
+        ),
+        ModelSpec(
+            model_id="yolo11n-detector",
+            filename="yolo11n.onnx",
+            pack_id="pack_vision_qa",
+            version="11.0.0",
+            task_family="object_detection",
+            tier="free",
+            description_fa="YOLO11 Nano — نسل جدید سبک با دقت بالاتر",
+        ),
+        ModelSpec(
+            model_id="yolov8s-detector",
+            filename="yolov8s.onnx",
+            pack_id="pack_vision_qa",
+            version="8.0.0",
+            task_family="object_detection",
+            tier="pro",
+            description_fa="YOLOv8 Small — دقت بالا (نسخه Pro)",
+        ),
+        ModelSpec(
+            model_id="yolo11s-detector",
+            filename="yolo11s.onnx",
+            pack_id="pack_vision_qa",
+            version="11.0.0",
+            task_family="object_detection",
+            tier="pro",
+            description_fa="YOLO11 Small — بالاترین دقت تشخیص اشیا (نسخه Pro)",
         ),
     ]
 
     def __init__(self) -> None:
-        model_path = Path(settings.models_dir) / self.pack_id / "yolov8n.onnx"
-        self._detector = YoloV8ONNXDetector(model_path=model_path, prefer_gpu=False)
+        pack_models_dir = Path(settings.models_dir) / self.pack_id
+        prefer_gpu = detect_hardware().recommended_device == "cuda"
+        self._detector = MultiYoloVisionDetector(
+            models_dir=pack_models_dir,
+            prefer_gpu=prefer_gpu,
+        )
+        self._spec_map: dict[str, ModelSpec] = {
+            spec.model_id: spec for spec in self.model_requirements
+        }
+
+    def _resolve_model(
+        self,
+        requested_model_id: str | None,
+        free_vs_pro_gate: EditionGateFn,
+    ) -> ModelSpec | None:
+        """Select requested model (enforcing Pro gate) or pick best available installed model."""
+        if requested_model_id and requested_model_id != "auto":
+            spec = self._spec_map.get(requested_model_id)
+            if spec is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"مدل '{requested_model_id}' در این پک ثبت نشده است.",
+                )
+            if spec.tier == "pro" and not free_vs_pro_gate(self.pack_id, Edition.PRO):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"استفاده از مدل دقیق «{spec.model_id}» نیازمند نسخه Pro است.",
+                )
+            if not self._detector.is_model_available(spec.filename):
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"فایل مدل '{spec.filename}' روی دیسک نصب نشده است.",
+                )
+            return spec
+
+        # Priority order: Pro models first (if Pro is active), then Free models
+        has_pro = free_vs_pro_gate(self.pack_id, Edition.PRO)
+        priority_ids = [
+            "yolo11s-detector",
+            "yolov8s-detector",
+            "yolo11n-detector",
+            "yolov8n-detector",
+        ]
+        for mid in priority_ids:
+            spec = self._spec_map[mid]
+            if spec.tier == "pro" and not has_pro:
+                continue
+            if self._detector.is_model_available(spec.filename):
+                return spec
+        return None
 
     def create_router(self, free_vs_pro_gate: EditionGateFn) -> APIRouter:
         router = APIRouter()
+
+        @router.get("/models", response_model=list[VisionQAModelOption])
+        async def list_pack_models() -> list[VisionQAModelOption]:
+            return [
+                VisionQAModelOption(
+                    model_id=spec.model_id,
+                    filename=spec.filename,
+                    tier=spec.tier,
+                    description_fa=spec.description_fa,
+                    installed=self._detector.is_model_available(spec.filename),
+                )
+                for spec in self.model_requirements
+            ]
 
         @router.post("/analyze", response_model=VisionQAOutput)
         async def analyze_image(
             image: Annotated[UploadFile, File()],
             question: Annotated[str, Form()] = "در این تصویر چه می‌بینی؟",
+            model_id: Annotated[str, Form()] = "auto",
+            conf_threshold: Annotated[float, Form()] = 0.35,
         ) -> VisionQAOutput:
             start = time.perf_counter()
             raw_bytes = await image.read()
@@ -108,13 +214,18 @@ class VisionQAPack(PackInterface):
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+            selected_spec = self._resolve_model(model_id, free_vs_pro_gate)
             height, width = img_bgr.shape[:2]
             brightness = float(np.mean(img_bgr))
             detected: list[DetectedObject] = []
-            has_model = self._detector.is_available
 
-            if has_model:
-                yolo_hits = self._detector.detect(img_bgr)
+            if selected_spec is not None:
+                yolo_hits = self._detector.detect_with_model(
+                    model_id=selected_spec.model_id,
+                    filename=selected_spec.filename,
+                    image_bgr=img_bgr,
+                    conf_threshold=conf_threshold,
+                )
                 detected = [
                     DetectedObject(
                         label_en=hit.label_en,
@@ -123,9 +234,11 @@ class VisionQAPack(PackInterface):
                     )
                     for hit in yolo_hits
                 ]
-                inference_mode = "onnx_yolov8"
+                inference_mode = "onnx_multi_yolo"
+                selected_id: str | None = selected_spec.model_id
             else:
                 inference_mode = "fallback_no_model"
+                selected_id = None
 
             answer_fa = _build_persian_answer(
                 question=question,
@@ -133,7 +246,7 @@ class VisionQAPack(PackInterface):
                 height=height,
                 brightness=brightness,
                 objects=detected,
-                has_model=has_model,
+                selected_model=selected_id,
             )
             elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
 
@@ -145,6 +258,7 @@ class VisionQAPack(PackInterface):
                 image_height=height,
                 detected_objects=detected,
                 inference_mode=inference_mode,
+                selected_model_id=selected_id,
                 elapsed_ms=elapsed_ms,
             )
 

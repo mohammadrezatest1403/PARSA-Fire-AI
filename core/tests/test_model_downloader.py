@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from parsa_core.model_manager import compute_sha256
+
 from scripts.download_models import ensure_yolov8n_model
 
 
