@@ -1,0 +1,24 @@
+"""Central configuration for PARSA AI Core."""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables or defaults."""
+
+    app_name: str = "PARSA AI"
+    app_tagline: str = "هوش مصنوعی شخصی تو، روی دستگاه‌های خودت"
+    version: str = "0.1.0"
+    host: str = "127.0.0.1"
+    port: int = 8000
+    debug: bool = False
+    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    model_config = SettingsConfigDict(
+        env_prefix="PARSA_",
+        env_file=".env",
+        extra="ignore",
+    )
+
+
+settings = Settings()
