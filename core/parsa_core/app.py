@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from parsa_core.config import Settings, settings
 from parsa_core.hardware import HardwareProfile, detect_hardware
 from parsa_core.model_manager import ModelManager, ModelStatus
+from parsa_core.pack_api import PackLoader, PackMetadata
 
 
 @asynccontextmanager
@@ -22,6 +23,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     """Create and configure the PARSA AI FastAPI application."""
     cfg = app_settings or settings
     model_manager = ModelManager(models_dir=cfg.models_dir)
+    pack_loader = PackLoader(packs_dir=cfg.packs_dir, model_manager=model_manager)
 
     app = FastAPI(
         title=cfg.app_name,
@@ -30,6 +32,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.model_manager = model_manager
+    app.state.pack_loader = pack_loader
 
     app.add_middleware(
         CORSMiddleware,
@@ -38,6 +41,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    pack_loader.discover_packs()
+    pack_loader.mount_packs(app)
 
     @app.get("/health", tags=["system"])
     async def health_check() -> dict[str, str]:
@@ -54,7 +60,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             "tagline": cfg.app_tagline,
             "version": cfg.version,
             "architecture": "Shared Base Core + Capability Packs + Tiered Editions",
-            "loaded_packs": [],
+            "loaded_packs": [meta.pack_id for meta in pack_loader.list_metadata()],
         }
 
     @app.get("/api/v1/system/hardware", response_model=HardwareProfile, tags=["system"])
@@ -64,5 +70,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/system/models", response_model=list[ModelStatus], tags=["system"])
     async def system_models() -> list[ModelStatus]:
         return model_manager.list_models()
+
+    @app.get("/api/v1/packs", response_model=list[PackMetadata], tags=["packs"])
+    async def list_packs() -> list[PackMetadata]:
+        return pack_loader.list_metadata()
 
     return app
