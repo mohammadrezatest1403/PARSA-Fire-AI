@@ -4,10 +4,10 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from pydantic import BaseModel
-
 from parsa_core.inference import ONNXInferenceEngine
 from parsa_core.pipeline import preprocess_to_nchw
+from pydantic import BaseModel
+
 from products.pack_vision_qa.labels_fa import get_class_name_en, translate_label_fa
 
 

@@ -45,12 +45,19 @@ export interface PackEditionStatus {
   edition: "free" | "pro";
 }
 
+export interface DetectedObject {
+  label_en: string;
+  label_fa: string;
+  confidence: number;
+}
+
 export interface VisionQAResponse {
   pack_id: string;
   question: string;
   answer_fa: string;
   image_width: number;
   image_height: number;
+  detected_objects: DetectedObject[];
   inference_mode: string;
   elapsed_ms: number;
 }
@@ -81,14 +88,21 @@ export async function fetchEditions(): Promise<PackEditionStatus[]> {
 
 export async function setPackEdition(
   packId: string,
-  edition: "free" | "pro"
+  edition: "free" | "pro",
+  adminKey: string
 ): Promise<PackEditionStatus> {
   const res = await fetch(`${API_BASE}/api/v1/editions/${packId}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Key": adminKey
+    },
     body: JSON.stringify({ edition })
   });
-  if (!res.ok) throw new Error("خطا در تغییر نسخه پک");
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "خطا در تغییر نسخه پک" }));
+    throw new Error(err.detail || "خطا در تغییر نسخه پک");
+  }
   return res.json();
 }
 

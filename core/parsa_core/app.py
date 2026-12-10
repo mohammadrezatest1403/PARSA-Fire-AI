@@ -1,9 +1,11 @@
 """FastAPI application factory for PARSA AI Base Core."""
 
+import secrets
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -95,7 +97,16 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         return edition_manager.list_editions(pack_ids)
 
     @app.put("/api/v1/editions/{pack_id}", response_model=PackEditionStatus, tags=["editions"])
-    async def update_edition(pack_id: str, payload: EditionUpdateRequest) -> PackEditionStatus:
+    async def update_edition(
+        pack_id: str,
+        payload: EditionUpdateRequest,
+        x_admin_key: Annotated[str | None, Header()] = None,
+    ) -> PackEditionStatus:
+        if not x_admin_key or not secrets.compare_digest(x_admin_key, cfg.admin_api_key):
+            raise HTTPException(
+                status_code=401,
+                detail="کلید امنیتی مدیر (X-Admin-Key) نامعتبر یا ارسال نشده است.",
+            )
         if pack_loader.get_pack(pack_id) is None:
             raise HTTPException(status_code=404, detail=f"Pack '{pack_id}' not found.")
         return edition_manager.set_edition(pack_id, payload.edition)

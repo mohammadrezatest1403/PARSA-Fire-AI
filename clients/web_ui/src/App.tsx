@@ -19,6 +19,7 @@ export default function App() {
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [packs, setPacks] = useState<PackMetadata[]>([]);
   const [editions, setEditions] = useState<Record<string, "free" | "pro">>({});
+  const [adminKey, setAdminKey] = useState("parsa-dev-admin-key");
   const [error, setError] = useState<string | null>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -69,7 +70,8 @@ export default function App() {
     const current = editions[packId] ?? "free";
     const next = current === "free" ? "pro" : "free";
     try {
-      const updated = await setPackEdition(packId, next);
+      setError(null);
+      const updated = await setPackEdition(packId, next, adminKey);
       setEditions((prev) => ({ ...prev, [packId]: updated.edition }));
       setProStatusMsg(null);
     } catch (err) {
@@ -148,6 +150,18 @@ export default function App() {
 
         <section className="card">
           <h2>پک‌های قابلیت و مدیریت نسخه (Free / Pro)</h2>
+          <div style={{ marginBottom: 12 }}>
+            <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
+              کلید امنیتی مدیر (Admin Key) برای تغییر سطح دسترسی:
+            </label>
+            <input
+              type="password"
+              className="input-text"
+              value={adminKey}
+              onChange={(e) => setAdminKey(e.target.value)}
+              placeholder="کلید امنیتی مدیر..."
+            />
+          </div>
           {packs.length === 0 ? (
             <p className="muted">هیچ پکی بارگذاری نشده است.</p>
           ) : (
