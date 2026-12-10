@@ -152,3 +152,14 @@ export async function testVisionQAPro(): Promise<{ ok: boolean; message: string 
   }
   return { ok: false, message: data.detail || "دسترسی Pro مسدود است (403)" };
 }
+
+export async function synthesizeSpeechUrl(text: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/v1/audio/speak`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, lang: "fa", rate: 1.0 })
+  });
+  if (!res.ok) throw new Error("خطا در تولید صدای پاسخ");
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}

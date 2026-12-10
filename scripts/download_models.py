@@ -8,11 +8,24 @@ import sys
 import tempfile
 import urllib.request
 from pathlib import Path
+from typing import TypedDict
 
 from parsa_core.config import settings
 from parsa_core.model_manager import ModelManager, ModelSpec, ModelStatus, compute_sha256
 
-YOLO_MODEL_CATALOG: dict[str, dict[str, object]] = {
+
+class YoloCatalogEntry(TypedDict):
+    """Metadata for a downloadable YOLO model variant."""
+
+    model_id: str
+    filename: str
+    pt_name: str
+    version: str
+    tier: str
+    urls: list[str]
+
+
+YOLO_MODEL_CATALOG: dict[str, YoloCatalogEntry] = {
     "yolov8n": {
         "model_id": "yolov8n-detector",
         "filename": "yolov8n.onnx",
@@ -116,42 +129,36 @@ def ensure_yolo_model(
         )
 
     entry = YOLO_MODEL_CATALOG[model_key]
-    model_id = str(entry["model_id"])
-    filename = str(entry["filename"])
-    pt_name = str(entry["pt_name"])
-    version = str(entry["version"])
-    tier = str(entry["tier"])
-    catalog_urls = list(entry["urls"])  # type: ignore[arg-type]
-    active_urls = urls or catalog_urls
+    active_urls = urls or entry["urls"]
 
     manager = ModelManager(models_dir=models_dir)
     spec = ModelSpec(
-        model_id=model_id,
-        filename=filename,
+        model_id=entry["model_id"],
+        filename=entry["filename"],
         pack_id="pack_vision_qa",
-        version=version,
-        tier=tier,
+        version=entry["version"],
+        tier=entry["tier"],
         sha256=expected_sha256,
         url=active_urls[0],
     )
     manager.register(spec)
-    target_path = manager.get_model_path(model_id)
+    target_path = manager.get_model_path(entry["model_id"])
 
     if force or not target_path.is_file():
         if use_ultralytics_export:
-            export_yolo_via_ultralytics(pt_name, filename, target_path)
+            export_yolo_via_ultralytics(entry["pt_name"], entry["filename"], target_path)
         else:
             try:
                 download_from_urls(active_urls, target_path)
             except RuntimeError:
                 if urls is None and importlib.util.find_spec("ultralytics") is not None:
                     print("Direct mirrors unavailable; exporting via installed ultralytics...")
-                    export_yolo_via_ultralytics(pt_name, filename, target_path)
+                    export_yolo_via_ultralytics(entry["pt_name"], entry["filename"], target_path)
                 else:
                     raise
 
     digest = compute_sha256(target_path)
-    status = manager.get_status(model_id)
+    status = manager.get_status(entry["model_id"])
     print(f"Model      : {model_key} ({status.local_path})")
     print(f"SHA-256    : {digest}")
     print(f"Installed  : {status.installed} | Verified: {status.verified}")

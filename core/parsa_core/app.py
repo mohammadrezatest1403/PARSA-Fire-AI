@@ -7,8 +7,10 @@ from typing import Annotated
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel
 
+from parsa_core.audio import AudioCapabilities, OfflineTTSEngine, SpeechRequest
 from parsa_core.config import Settings, settings
 from parsa_core.edition_manager import EditionManager, PackEditionStatus
 from parsa_core.hardware import HardwareProfile, detect_hardware
@@ -34,6 +36,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     cfg = app_settings or settings
     model_manager = ModelManager(models_dir=cfg.models_dir)
     edition_manager = EditionManager(db_path=cfg.db_path)
+    tts_engine = OfflineTTSEngine(models_dir=cfg.models_dir)
     pack_loader = PackLoader(
         packs_dir=cfg.packs_dir,
         model_manager=model_manager,
@@ -48,6 +51,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     )
     app.state.model_manager = model_manager
     app.state.edition_manager = edition_manager
+    app.state.tts_engine = tts_engine
     app.state.pack_loader = pack_loader
 
     app.add_middleware(
@@ -86,6 +90,27 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/system/models", response_model=list[ModelStatus], tags=["system"])
     async def system_models() -> list[ModelStatus]:
         return model_manager.list_models()
+
+    @app.get("/api/v1/audio/status", response_model=AudioCapabilities, tags=["audio"])
+    async def audio_status() -> AudioCapabilities:
+        return tts_engine.get_capabilities()
+
+    @app.post("/api/v1/audio/speak", tags=["audio"])
+    async def audio_speak(payload: SpeechRequest) -> Response:
+        try:
+            wav_bytes, backend_used = tts_engine.speak(
+                text=payload.text,
+                lang=payload.lang,
+                rate=payload.rate,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        return Response(
+            content=wav_bytes,
+            media_type="audio/wav",
+            headers={"X-TTS-Backend": backend_used},
+        )
 
     @app.get("/api/v1/packs", response_model=list[PackMetadata], tags=["packs"])
     async def list_packs() -> list[PackMetadata]:

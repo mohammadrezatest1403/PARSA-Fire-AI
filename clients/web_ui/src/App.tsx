@@ -11,6 +11,7 @@ import {
   PackMetadata,
   PlatformInfo,
   setPackEdition,
+  synthesizeSpeechUrl,
   testVisionQAPro,
   VisionQAModelOption,
   VisionQAResponse
@@ -32,6 +33,10 @@ export default function App() {
   const [qaResult, setQaResult] = useState<VisionQAResponse | null>(null);
   const [proStatusMsg, setProStatusMsg] = useState<string | null>(null);
   const [loadingQA, setLoadingQA] = useState(false);
+
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isListening, setIsListening] = useState(false);
 
   async function loadDashboard() {
     try {
@@ -60,6 +65,63 @@ export default function App() {
   useEffect(() => {
     loadDashboard();
   }, []);
+
+  async function speakPersianText(text: string) {
+    setIsSpeaking(true);
+    try {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "fa-IR";
+        utterance.onend = () => setIsSpeaking(false);
+        utterance.onerror = () => setIsSpeaking(false);
+        window.speechSynthesis.speak(utterance);
+      }
+      const audioUrl = await synthesizeSpeechUrl(text);
+      const audio = new Audio(audioUrl);
+      audio.onended = () => {
+        setIsSpeaking(false);
+        URL.revokeObjectURL(audioUrl);
+      };
+      await audio.play().catch(() => setIsSpeaking(false));
+    } catch {
+      setIsSpeaking(false);
+    }
+  }
+
+  function handleVoiceQuestion() {
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any })
+        .SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      setError("مرورگر شما از ورودی صوتی میکروفون پشتیبانی نمی‌کند (از Chrome یا Edge استفاده کنید).");
+      return;
+    }
+
+    const recognition = new SpeechRec();
+    recognition.lang = "fa-IR";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    setIsListening(true);
+    setError(null);
+
+    recognition.onresult = (event: any) => {
+      const transcript = event.results?.[0]?.[0]?.transcript;
+      if (transcript) {
+        setQuestion(transcript);
+      }
+      setIsListening(false);
+    };
+    recognition.onerror = () => {
+      setIsListening(false);
+      setError("خطا در دریافت صدا از میکروفون.");
+    };
+    recognition.onend = () => setIsListening(false);
+    recognition.start();
+  }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] ?? null;
@@ -93,6 +155,9 @@ export default function App() {
     try {
       const res = await analyzeVisionQA(selectedFile, question, selectedModelId);
       setQaResult(res);
+      if (autoSpeak) {
+        await speakPersianText(res.answer_fa);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در تحلیل تصویر");
     } finally {
@@ -201,7 +266,7 @@ export default function App() {
       </div>
 
       <section className="card">
-        <h2>آزمایشگاه چندمدلی بینایی فارسی (Multi-YOLO Vision QA)</h2>
+        <h2>آزمایشگاه چندمدلی و سخنگوی بینایی فارسی (Voice + Multi-YOLO)</h2>
         <form className="qa-form" onSubmit={handleAnalyze}>
           <input type="file" accept="image/*" onChange={handleFileChange} />
           {previewUrl && <img src={previewUrl} alt="پیش‌نمایش" className="preview-img" />}
@@ -222,13 +287,34 @@ export default function App() {
               ))}
             </select>
           </div>
-          <input
-            type="text"
-            className="input-text"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="پرسش فارسی خود را درباره تصویر بنویسید..."
-          />
+          <div style={{ display: "flex", gap: 8 }}>
+            <input
+              type="text"
+              className="input-text"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="پرسش فارسی خود را بنویسید یا با میکروفون بگویید..."
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleVoiceQuestion}
+              disabled={isListening}
+              style={{ whiteSpace: "nowrap" }}
+            >
+              {isListening ? "در حال شنیدن..." : "پرسش صوتی 🎙️"}
+            </button>
+          </div>
+
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.9rem" }}>
+            <input
+              type="checkbox"
+              checked={autoSpeak}
+              onChange={(e) => setAutoSpeak(e.target.checked)}
+            />
+            <span>پخش صوتی خودکار پاسخ مدل (ویس فارسی)</span>
+          </label>
+
           <div className="actions-row">
             <button
               type="submit"
@@ -251,7 +337,18 @@ export default function App() {
 
         {qaResult && (
           <div className="result-box">
-            <div><strong>پاسخ فارسی:</strong> {qaResult.answer_fa}</div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <div><strong>پاسخ فارسی:</strong> {qaResult.answer_fa}</div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => speakPersianText(qaResult.answer_fa)}
+                disabled={isSpeaking}
+                style={{ whiteSpace: "nowrap" }}
+              >
+                {isSpeaking ? "در حال پخش..." : "پخش صدا 🔊"}
+              </button>
+            </div>
             <div className="muted" style={{ fontSize: "0.85rem", marginTop: 8 }}>
               مدل فعال: {qaResult.selected_model_id ?? "تحلیل پایه"} • ابعاد: {qaResult.image_width}×{qaResult.image_height} • حالت: {qaResult.inference_mode} • زمان: {qaResult.elapsed_ms} ms
             </div>

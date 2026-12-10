@@ -39,7 +39,7 @@ def test_vision_qa_analyze_endpoint() -> None:
     assert data["image_width"] == 160
     assert data["image_height"] == 120
     assert "روشن" in data["answer_fa"]
-    assert data["inference_mode"] in {"fallback_no_model", "onnx_yolov8"}
+    assert data["inference_mode"] in {"fallback_no_model", "onnx_yolov8", "onnx_multi_yolo"}
 
 
 def test_vision_qa_pro_endpoint_blocked_on_free() -> None:
@@ -49,12 +49,9 @@ def test_vision_qa_pro_endpoint_blocked_on_free() -> None:
 
 
 def test_decode_yolov8_output_synthetic_tensor() -> None:
-    # Synthetic YOLOv8 output: shape (1, 84, 2) -> 2 candidate boxes
     raw = np.zeros((1, 84, 2), dtype=np.float32)
-    # Box 0: class 0 ('person' -> 'شخص') with confidence 0.88
     raw[0, 0:4, 0] = [100.0, 120.0, 50.0, 80.0]
     raw[0, 4 + 0, 0] = 0.88
-    # Box 1: class 63 ('laptop' -> 'لپ‌تاپ') with confidence 0.76
     raw[0, 0:4, 1] = [300.0, 250.0, 90.0, 60.0]
     raw[0, 4 + 63, 1] = 0.76
 
