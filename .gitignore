@@ -36,3 +36,4 @@ clients/web_ui/dist/
 .DS_Store
 Thumbs.db
 release/
+*.spec

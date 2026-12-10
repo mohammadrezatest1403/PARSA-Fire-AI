@@ -11,8 +11,7 @@ from pathlib import Path
 
 import uvicorn
 
-from parsa_core.app import create_app
-from parsa_core.app import get_local_network_urls
+from parsa_core.app import create_app, get_local_network_urls
 from parsa_core.config import Settings
 
 
@@ -99,7 +98,6 @@ def main() -> None:
     if _wait_for_server(f"{local_url}/health"):
         _open_app_window(local_url)
 
-    # Lightweight native controller window so the user can reopen UI or exit cleanly
     try:
         import tkinter as tk
 
@@ -112,7 +110,7 @@ def main() -> None:
 
         root = tk.Tk()
         root.title("PARSA AI v1.0")
-        root.geometry("380x230")
+        root.geometry("390x245")
         root.resizable(False, False)
         root.configure(bg="#0f172a")
 
@@ -134,12 +132,19 @@ def main() -> None:
 
         tk.Label(
             root,
-            text=f"آدرس اتصال گوشی (iOS / Android):
-{mobile_text}",
+            text="آدرس اتصال گوشی (iOS / Android):",
+            fg="#cbd5e1",
+            bg="#0f172a",
+            font=("Tahoma", 9),
+        ).pack(pady=(8, 0))
+
+        tk.Label(
+            root,
+            text=mobile_text,
             fg="#a855f7",
             bg="#0f172a",
-            font=("Tahoma", 9, "bold"),
-        ).pack(pady=(6, 14))
+            font=("Tahoma", 10, "bold"),
+        ).pack(pady=(2, 14))
 
         btn_frame = tk.Frame(root, bg="#0f172a")
         btn_frame.pack(pady=4)
