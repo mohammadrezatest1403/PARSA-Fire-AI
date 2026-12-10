@@ -1,9 +1,11 @@
-"""Tests for the reference pack_vision_qa discovered dynamically by Core."""
+"""Tests for the reference pack_vision_qa and YOLOv8 ONNX decoder."""
 
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 from parsa_core.app import create_app
+
+from products.pack_vision_qa.yolo_onnx import decode_yolov8_output
 
 
 def _make_sample_png() -> bytes:
@@ -37,10 +39,26 @@ def test_vision_qa_analyze_endpoint() -> None:
     assert data["image_width"] == 160
     assert data["image_height"] == 120
     assert "روشن" in data["answer_fa"]
-    assert data["inference_mode"] == "fallback_no_model"
+    assert data["inference_mode"] in {"fallback_no_model", "onnx_yolov8"}
 
 
 def test_vision_qa_pro_endpoint_blocked_on_free() -> None:
     client = TestClient(create_app())
     response = client.post("/api/v1/packs/pack_vision_qa/analyze-pro")
     assert response.status_code == 403
+
+
+def test_decode_yolov8_output_synthetic_tensor() -> None:
+    # Synthetic YOLOv8 output: shape (1, 84, 2) -> 2 candidate boxes
+    raw = np.zeros((1, 84, 2), dtype=np.float32)
+    # Box 0: class 0 ('person' -> 'شخص') with confidence 0.88
+    raw[0, 0:4, 0] = [100.0, 120.0, 50.0, 80.0]
+    raw[0, 4 + 0, 0] = 0.88
+    # Box 1: class 63 ('laptop' -> 'لپ‌تاپ') with confidence 0.76
+    raw[0, 0:4, 1] = [300.0, 250.0, 90.0, 60.0]
+    raw[0, 4 + 63, 1] = 0.76
+
+    detections = decode_yolov8_output(raw, conf_threshold=0.5)
+    assert len(detections) == 2
+    labels_fa = {d.label_fa for d in detections}
+    assert labels_fa == {"شخص", "لپ‌تاپ"}

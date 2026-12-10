@@ -40,8 +40,9 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["core/tests"]
-pythonpath = ["core"]
+pythonpath = ["core", "."]
 
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
+explicit_package_bases = true
