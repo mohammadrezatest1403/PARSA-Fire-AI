@@ -64,6 +64,7 @@ export interface DetectedObject {
   label_en: string;
   label_fa: string;
   confidence: number;
+  bbox_xywh: number[];
 }
 
 export interface VisionQAResponse {
@@ -73,6 +74,7 @@ export interface VisionQAResponse {
   image_width: number;
   image_height: number;
   detected_objects: DetectedObject[];
+  annotated_image_b64: string | null;
   inference_mode: string;
   selected_model_id: string | null;
   elapsed_ms: number;

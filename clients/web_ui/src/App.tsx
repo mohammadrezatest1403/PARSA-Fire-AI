@@ -19,6 +19,7 @@ import {
   VisionQAModelOption,
   VisionQAResponse
 } from "./api";
+import { generateQrDataUrl } from "./qrcode";
 
 export default function App() {
   const [info, setInfo] = useState<PlatformInfo | null>(null);
@@ -173,15 +174,22 @@ export default function App() {
     }
   }
 
+  function downloadDataUrl(dataUrl: string, filename: string) {
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = filename;
+    a.click();
+  }
+
   function downloadReportTxt(report: ProVisionReport) {
     const blob = new Blob([report.report_text_fa], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "parsa-ai-pro-report.txt";
-    a.click();
+    downloadDataUrl(url, "parsa-ai-pro-report.txt");
     URL.revokeObjectURL(url);
   }
+
+  const mobileConnectUrl = networkInfo?.mobile_urls?.[0] ?? "http://127.0.0.1:8765";
+  const qrImageSrc = generateQrDataUrl(mobileConnectUrl);
 
   return (
     <div className="container">
@@ -211,36 +219,37 @@ export default function App() {
 
       <div className="grid">
         <section className="card">
-          <h2>وضعیت سخت‌افزار و اتصال موبایل (iOS / Android)</h2>
-          {hardware ? (
-            <>
-              <div className="stat-row">
-                <span className="muted">پردازنده (هسته / رشته)</span>
-                <span>{hardware.cpu.physical_cores} / {hardware.cpu.logical_cores}</span>
+          <h2>اتصال فوری گوشی (QR Code) و سخت‌افزار</h2>
+          <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+            <img
+              src={qrImageSrc}
+              alt="QR Code اتصال گوشی"
+              style={{
+                width: 112,
+                height: 112,
+                borderRadius: 10,
+                border: "2px solid rgba(56, 189, 248, 0.45)",
+                background: "#fff"
+              }}
+            />
+            <div style={{ flex: 1, minWidth: 180 }}>
+              <div className="muted" style={{ fontSize: "0.82rem" }}>
+                اسکن با دوربین آیفون یا اندروید (روی همان Wi-Fi):
               </div>
-              <div className="stat-row">
-                <span className="muted">حافظه RAM</span>
-                <span>{hardware.memory.available_gb} از {hardware.memory.total_gb} GB آزاد</span>
+              <div
+                dir="ltr"
+                style={{ color: "#38bdf8", fontWeight: 700, fontSize: "0.95rem", marginTop: 4 }}
+              >
+                {mobileConnectUrl}
               </div>
-              <div className="stat-row">
-                <span className="muted">موتور گرافیکی</span>
-                <span>
-                  {hardware.gpu.available ? hardware.gpu.name : "CPU"}
-                </span>
-              </div>
-              <div className="stat-row">
-                <span className="muted">لینک اتصال گوشی (Wi-Fi)</span>
-                <span dir="ltr" style={{ color: "#38bdf8", fontWeight: 700 }}>
-                  {networkInfo?.mobile_urls?.[0] ?? "http://127.0.0.1:8765"}
-                </span>
-              </div>
-              <div className="muted" style={{ fontSize: "0.8rem", marginTop: 8 }}>
-                در آیفون (Safari) گزینه Share → Add to Home Screen و در اندروید (Chrome) گزینه Install App را بزنید.
-              </div>
-            </>
-          ) : (
-            <p className="muted">در حال بررسی سخت‌افزار...</p>
-          )}
+              {hardware && (
+                <div className="muted" style={{ fontSize: "0.8rem", marginTop: 8 }}>
+                  موتور پردازشی: {hardware.gpu.available ? hardware.gpu.name : "CPU"} • RAM آزاد:{" "}
+                  {hardware.memory.available_gb} GB
+                </div>
+              )}
+            </div>
+          </div>
         </section>
 
         <section className="card">
@@ -278,7 +287,7 @@ export default function App() {
       </div>
 
       <section className="card">
-        <h2>تحلیل هوشمند تصویر (دوربین گوشی و گالری)</h2>
+        <h2>تحلیل هوشمند تصویر و کادربندی اشیا</h2>
         <form className="qa-form" onSubmit={handleAnalyze}>
           <input
             ref={galleryInputRef}
@@ -313,7 +322,37 @@ export default function App() {
             </button>
           </div>
 
-          {previewUrl && <img src={previewUrl} alt="پیش‌نمایش" className="preview-img" />}
+          {previewUrl && !qaResult?.annotated_image_b64 && (
+            <img src={previewUrl} alt="پیش‌نمایش" className="preview-img" />
+          )}
+
+          {qaResult?.annotated_image_b64 && (
+            <div>
+              <img
+                src={qaResult.annotated_image_b64}
+                alt="تصویر کادربندی‌شده"
+                className="preview-img"
+                style={{ borderColor: "#38bdf8" }}
+              />
+              <div style={{ marginTop: 8, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    downloadDataUrl(qaResult.annotated_image_b64!, "parsa-detected.jpg")
+                  }
+                >
+                  دانلود تصویر کادربندی‌شده ⬇️
+                </button>
+                {qaResult.detected_objects.map((obj, idx) => (
+                  <span key={idx} className="badge online">
+                    #{idx + 1} {obj.label_fa} ({Math.round(obj.confidence * 100)}%)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div>
             <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
               انتخاب موتور تشخیص:
@@ -344,7 +383,7 @@ export default function App() {
               className="btn btn-primary"
               disabled={!selectedFile || loadingQA}
             >
-              {loadingQA ? "در حال پردازش..." : "تحلیل تصویر (استاندارد)"}
+              {loadingQA ? "در حال پردازش..." : "تحلیل و کادربندی تصویر"}
             </button>
             <button
               type="button"

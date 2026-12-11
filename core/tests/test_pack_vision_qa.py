@@ -1,10 +1,10 @@
-"""Tests for the reference pack_vision_qa and YOLOv8 ONNX decoder."""
+"""Tests for the reference pack_vision_qa, YOLOv8 decoder, and annotated image output."""
 
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
-from parsa_core.app import create_app
 
+from parsa_core.app import create_app
 from products.pack_vision_qa.yolo_onnx import decode_yolov8_output
 
 
@@ -24,7 +24,7 @@ def test_vision_qa_pack_is_auto_discovered() -> None:
     assert any(p["pack_id"] == "pack_vision_qa" for p in packs)
 
 
-def test_vision_qa_analyze_endpoint() -> None:
+def test_vision_qa_analyze_endpoint_and_annotation() -> None:
     client = TestClient(create_app())
     png_bytes = _make_sample_png()
 
@@ -40,6 +40,8 @@ def test_vision_qa_analyze_endpoint() -> None:
     assert data["image_height"] == 120
     assert "روشن" in data["answer_fa"]
     assert data["inference_mode"] in {"fallback_no_model", "onnx_yolov8", "onnx_multi_yolo"}
+    assert isinstance(data["annotated_image_b64"], str)
+    assert data["annotated_image_b64"].startswith("data:image/jpeg;base64,")
 
 
 def test_vision_qa_pro_endpoint_blocked_on_free() -> None:

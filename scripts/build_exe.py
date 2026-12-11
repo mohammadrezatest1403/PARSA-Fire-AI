@@ -60,6 +60,8 @@ def build_windows_exe() -> Path:
         "--hidden-import",
         "products.pack_vision_qa.pack",
         "--hidden-import",
+        "products.pack_vision_qa.annotator",
+        "--hidden-import",
         "products.pack_vision_qa.yolo_onnx",
         "--hidden-import",
         "products.pack_vision_qa.labels_fa",
@@ -78,7 +80,6 @@ def build_windows_exe() -> Path:
     built_dir = release_root / "PARSA_AI"
     built_dir.rename(exe_bundle_dir)
 
-    # Copy models folder (if yolov8n.onnx exists) next to PARSA_AI.exe
     local_models = Path("models")
     if local_models.is_dir():
         shutil.copytree(local_models, exe_bundle_dir / "models", dirs_exist_ok=True)
@@ -91,8 +92,8 @@ def build_windows_exe() -> Path:
         "۱. برای اجرا روی ویندوز، فقط روی فایل PARSA_AI.exe دابل‌کلیک کنید.\n"
         "۲. برای استفاده روی گوشی (Android و iOS):\n"
         "   - گوشی و کامپیوتر را به یک Wi-Fi متصل کنید.\n"
-        "   - آدرس نمایش‌داده‌شده در پنجره برنامه را در مرورگر گوشی (Chrome یا Safari) باز کنید.\n"
-        "   - گزینه Add to Home Screen / Install App را بزنید تا آیکون برنامه روی گوشی نصب شود.\n"
+        "   - بارکد QR داخل برنامه را با دوربین گوشی اسکن کنید.\n"
+        "   - گزینه Add to Home Screen / Install App را بزنید تا آیکون برنامه نصب شود.\n"
     )
     (exe_bundle_dir / "راهنمای_استفاده.txt").write_text(readme_text, encoding="utf-8")
 

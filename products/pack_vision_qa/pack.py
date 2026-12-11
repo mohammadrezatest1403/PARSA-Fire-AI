@@ -1,4 +1,4 @@
-"""Reference Pack implementation: pack_vision_qa with Free/Pro commercial tiers."""
+"""Reference Pack implementation: pack_vision_qa with Multi-YOLO & Visual Annotation."""
 
 import time
 from collections import Counter
@@ -7,22 +7,24 @@ from typing import Annotated
 
 import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+
 from parsa_core.config import settings
 from parsa_core.hardware import detect_hardware
 from parsa_core.model_manager import ModelSpec
 from parsa_core.pack_api import Edition, EditionGateFn, PackInterface, TaskType
 from parsa_core.pipeline import decode_image_bytes
-from pydantic import BaseModel
-
+from products.pack_vision_qa.annotator import render_annotated_image_b64
 from products.pack_vision_qa.yolo_onnx import MultiYoloVisionDetector
 
 
 class DetectedObject(BaseModel):
-    """A single detected object with English and Persian labels."""
+    """A single detected object with English/Persian labels and bounding box."""
 
     label_en: str
     label_fa: str
     confidence: float
+    bbox_xywh: list[int] = Field(default_factory=list)
 
 
 class VisionQAModelOption(BaseModel):
@@ -43,7 +45,7 @@ class VisionQAInput(BaseModel):
 
 
 class VisionQAOutput(BaseModel):
-    """Structured Persian Vision QA response."""
+    """Structured Persian Vision QA response with annotated image."""
 
     pack_id: str
     question: str
@@ -51,6 +53,7 @@ class VisionQAOutput(BaseModel):
     image_width: int
     image_height: int
     detected_objects: list[DetectedObject]
+    annotated_image_b64: str | None = None
     inference_mode: str
     selected_model_id: str | None = None
     elapsed_ms: float
@@ -83,7 +86,10 @@ def _build_persian_answer(
     """Generate a clear Persian response based on image stats and detected objects."""
     lighting = "روشن" if brightness >= 140 else ("تاریک" if brightness < 70 else "متعادل")
     if objects:
-        names = "، ".join(f"{obj.label_fa} ({int(obj.confidence * 100)}%)" for obj in objects)
+        names = "، ".join(
+            f"#{idx} {obj.label_fa} ({int(obj.confidence * 100)}%)"
+            for idx, obj in enumerate(objects, start=1)
+        )
         return (
             f"پاسخ به «{question}» با مدل {selected_model}: در این تصویر "
             f"({width}x{height} پیکسل، نور {lighting}) موارد زیر شناسایی شد: {names}."
@@ -104,7 +110,7 @@ class VisionQAPack(PackInterface):
 
     pack_id = "pack_vision_qa"
     name = "پرسش و پاسخ بینایی فارسی (Vision QA)"
-    version = "1.0.0"
+    version = "1.1.0"
     task_type = TaskType.QA
     supported_editions = [Edition.FREE, Edition.PRO]
     input_schema = VisionQAInput
@@ -245,12 +251,15 @@ class VisionQAPack(PackInterface):
                         label_en=hit.label_en,
                         label_fa=hit.label_fa,
                         confidence=hit.confidence,
+                        bbox_xywh=hit.bbox_xywh,
                     )
                     for hit in yolo_hits
                 ]
+                annotated_b64 = render_annotated_image_b64(img_bgr, yolo_hits)
                 inference_mode = "onnx_multi_yolo"
                 selected_id: str | None = selected_spec.model_id
             else:
+                annotated_b64 = render_annotated_image_b64(img_bgr, [])
                 inference_mode = "fallback_no_model"
                 selected_id = None
 
@@ -271,6 +280,7 @@ class VisionQAPack(PackInterface):
                 image_width=width,
                 image_height=height,
                 detected_objects=detected,
+                annotated_image_b64=annotated_b64,
                 inference_mode=inference_mode,
                 selected_model_id=selected_id,
                 elapsed_ms=elapsed_ms,
@@ -299,8 +309,12 @@ class VisionQAPack(PackInterface):
                     lighting_status="نامشخص",
                     resolution="0x0",
                     selected_model_id=None,
-                    executive_summary_fa="نسخه Pro فعال است. برای دریافت گزارش کامل، تصویر ارسال کنید.",
-                    report_text_fa="گزارش وضعیت: لایسنس Pro پک Vision QA فعال و آماده بهره‌برداری است.",
+                    executive_summary_fa=(
+                        "نسخه Pro فعال است. برای دریافت گزارش کامل، تصویر ارسال کنید."
+                    ),
+                    report_text_fa=(
+                        "گزارش وضعیت: لایسنس Pro پک Vision QA فعال و آماده بهره‌برداری است."
+                    ),
                     elapsed_ms=round((time.perf_counter() - start) * 1000, 2),
                 )
 
@@ -330,6 +344,7 @@ class VisionQAPack(PackInterface):
                         label_en=h.label_en,
                         label_fa=h.label_fa,
                         confidence=h.confidence,
+                        bbox_xywh=h.bbox_xywh,
                     )
                     for h in hits
                 ]
