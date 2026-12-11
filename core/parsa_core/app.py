@@ -72,23 +72,25 @@ class NetworkAccessInfo(BaseModel):
 
 
 def get_local_network_urls(port: int) -> NetworkAccessInfo:
-    """Discover LAN IPv4 addresses so iOS and Android devices on Wi-Fi can connect."""
+    """Discover LAN IPv4 addresses prioritizing physical Wi-Fi/Ethernet adapters."""
     ips: list[str] = []
-    try:
-        hostname = socket.gethostname()
-        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
-            ip = str(info[4][0])
-            if not ip.startswith("127.") and ip not in ips:
-                ips.append(ip)
-    except OSError:
-        pass
-
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect(("8.8.8.8", 80))
             primary_ip = str(sock.getsockname()[0])
-            if not primary_ip.startswith("127.") and primary_ip not in ips:
-                ips.insert(0, primary_ip)
+            if not primary_ip.startswith(("127.", "169.254.")):
+                ips.append(primary_ip)
+    except OSError:
+        pass
+
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip.startswith(("127.", "169.254.")) or ip in ips:
+                continue
+            if ip.startswith(("192.168.", "10.")):
+                ips.append(ip)
     except OSError:
         pass
 

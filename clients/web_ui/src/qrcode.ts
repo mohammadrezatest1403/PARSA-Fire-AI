@@ -1,4 +1,4 @@
-// Offline zero-dependency QR Code SVG generator (Versions 1-4, Byte mode, ECC-L)
+// Offline zero-dependency QR Code SVG generator (ISO/IEC 18004 compliant, ECC-L)
 
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
@@ -171,9 +171,10 @@ export function generateQrDataUrl(text: string): string {
     upward = !upward;
   }
 
+  // ISO/IEC 18004 format bits for ECC-L + Mask 0 (0x77C4), LSB-first coordinate mapping
   const fmt = 0x77c4;
   for (let i = 0; i < 15; i++) {
-    const bit = (fmt >>> (14 - i)) & 1;
+    const bit = (fmt >>> i) & 1;
     if (i < 6) modules[i][8] = bit;
     else if (i < 8) modules[i + 1][8] = bit;
     else modules[size - 15 + i][8] = bit;
@@ -183,7 +184,7 @@ export function generateQrDataUrl(text: string): string {
     else modules[8][14 - i] = bit;
   }
 
-  const quiet = 2;
+  const quiet = 4;
   const total = size + quiet * 2;
   const rects: string[] = [];
   for (let r = 0; r < size; r++) {
@@ -193,6 +194,6 @@ export function generateQrDataUrl(text: string): string {
       }
     }
   }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#070b14">${rects.join("")}</g></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#000000">${rects.join("")}</g></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
