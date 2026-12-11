@@ -1,5 +1,7 @@
 """FastAPI application factory for PARSA AI Base Core."""
 
+import mimetypes
+import os
 import secrets
 import socket
 import sys
@@ -13,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.types import Scope
 
 from parsa_core.audio import AudioCapabilities, OfflineTTSEngine, SpeechRequest
 from parsa_core.config import Settings, settings
@@ -20,6 +23,32 @@ from parsa_core.edition_manager import EditionManager, PackEditionStatus
 from parsa_core.hardware import HardwareProfile, detect_hardware
 from parsa_core.model_manager import ModelManager, ModelStatus
 from parsa_core.pack_api import Edition, PackLoader, PackMetadata
+
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("application/javascript", ".mjs")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+
+
+class SafeStaticFiles(StaticFiles):
+    """StaticFiles subclass enforcing standard JS/CSS MIME types on all Windows PCs."""
+
+    def file_response(
+        self,
+        full_path: str | os.PathLike[str],
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        suffix = Path(full_path).suffix.lower()
+        if suffix in {".js", ".mjs"}:
+            response.headers["content-type"] = "application/javascript; charset=utf-8"
+        elif suffix == ".css":
+            response.headers["content-type"] = "text/css; charset=utf-8"
+        elif suffix == ".webmanifest":
+            response.headers["content-type"] = "application/manifest+json; charset=utf-8"
+        return response
 
 
 class EditionUpdateRequest(BaseModel):
@@ -215,12 +244,20 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"Pack '{pack_id}' not found.")
         return edition_manager.set_edition(pack_id, payload.edition)
 
-    # Serve compiled React PWA directly so desktop .exe and mobile browsers work seamlessly
+    # Serve compiled React PWA directly with guaranteed MIME types on all Windows systems
     dist_dir = _resolve_web_dist(cfg.web_dist_dir)
     index_file = dist_dir / "index.html"
     assets_dir = dist_dir / "assets"
     if assets_dir.is_dir():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web_assets")
+        app.mount("/assets", SafeStaticFiles(directory=str(assets_dir)), name="web_assets")
+
+    icon_192 = dist_dir / "icon-192.png"
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def serve_favicon() -> Response:
+        if icon_192.is_file():
+            return FileResponse(str(icon_192), media_type="image/png")
+        return Response(status_code=204)
 
     for pwa_file in ("manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png"):
         candidate = dist_dir / pwa_file
@@ -228,7 +265,13 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
 
             def _make_static_route(file_path: Path):
                 async def _serve_file() -> FileResponse:
-                    return FileResponse(str(file_path))
+                    suffix = file_path.suffix.lower()
+                    media = None
+                    if suffix == ".js":
+                        media = "application/javascript; charset=utf-8"
+                    elif suffix == ".webmanifest":
+                        media = "application/manifest+json; charset=utf-8"
+                    return FileResponse(str(file_path), media_type=media)
 
                 return _serve_file
 
@@ -243,6 +286,6 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
 
         @app.get("/", include_in_schema=False)
         async def serve_spa_root() -> FileResponse:
-            return FileResponse(str(index_file))
+            return FileResponse(str(index_file), media_type="text/html; charset=utf-8")
 
     return app

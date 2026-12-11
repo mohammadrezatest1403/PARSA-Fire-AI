@@ -1,8 +1,11 @@
-"""Tests for core server health, info, and mobile network discovery endpoints."""
+"""Tests for core server health, info, network discovery, and static MIME types."""
+
+from pathlib import Path
 
 from fastapi.testclient import TestClient
+
 from parsa_core.app import create_app
-from parsa_core.config import settings
+from parsa_core.config import Settings, settings
 
 
 def test_health_endpoint() -> None:
@@ -24,3 +27,25 @@ def test_platform_info_and_network_endpoints() -> None:
     net = client.get("/api/v1/system/network").json()
     assert net["local_url"] == f"http://127.0.0.1:{settings.port}"
     assert isinstance(net["mobile_urls"], list)
+
+
+def test_static_js_mime_type_and_favicon(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html><body>OK</body></html>", encoding="utf-8")
+    (assets_dir / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+    cfg = Settings(
+        models_dir=str(tmp_path / "models"),
+        db_path=str(tmp_path / "parsa.db"),
+        web_dist_dir=str(dist_dir),
+    )
+    client = TestClient(create_app(cfg))
+
+    js_resp = client.get("/assets/app.js")
+    assert js_resp.status_code == 200
+    assert "application/javascript" in js_resp.headers["content-type"]
+
+    fav_resp = client.get("/favicon.ico")
+    assert fav_resp.status_code in {200, 204}
