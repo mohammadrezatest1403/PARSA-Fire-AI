@@ -1,19 +1,20 @@
-"""Reference Pack implementation: pack_vision_qa with Multi-YOLO & Visual Annotation."""
+"""Reference Pack implementation: pack_vision_qa with Multi-YOLO & Visual Aesthetics."""
 
 import time
 from collections import Counter
 from pathlib import Path
 from typing import Annotated
 
+import cv2
 import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, Field
-
 from parsa_core.config import settings
 from parsa_core.hardware import detect_hardware
 from parsa_core.model_manager import ModelSpec
 from parsa_core.pack_api import Edition, EditionGateFn, PackInterface, TaskType
 from parsa_core.pipeline import decode_image_bytes
+from pydantic import BaseModel, Field
+
 from products.pack_vision_qa.annotator import render_annotated_image_b64
 from products.pack_vision_qa.yolo_onnx import MultiYoloVisionDetector
 
@@ -45,13 +46,16 @@ class VisionQAInput(BaseModel):
 
 
 class VisionQAOutput(BaseModel):
-    """Structured Persian Vision QA response with annotated image."""
+    """Structured Persian Vision QA response with annotated image and visual telemetry."""
 
     pack_id: str
     question: str
     answer_fa: str
     image_width: int
     image_height: int
+    lighting_status: str = "متعادل"
+    color_tone_fa: str = "طبیعی"
+    sharpness_status: str = "واضح"
     detected_objects: list[DetectedObject]
     annotated_image_b64: str | None = None
     inference_mode: str
@@ -75,16 +79,39 @@ class ProVisionReport(BaseModel):
     elapsed_ms: float
 
 
+def _analyze_visual_aesthetics(img_bgr: np.ndarray) -> tuple[str, str, str]:
+    """Compute lighting, color tone, and sharpness labels in Persian."""
+    brightness = float(np.mean(img_bgr))
+    if brightness >= 140:
+        lighting = "روشن"
+    elif brightness < 70:
+        lighting = "تاریک"
+    else:
+        lighting = "متعادل"
+
+    mean_b, _mean_g, mean_r = [float(v) for v in cv2.mean(img_bgr)[:3]]
+    if mean_r - mean_b > 18:
+        color_tone = "گرم (مایل به زرد و نارنجی)"
+    elif mean_b - mean_r > 18:
+        color_tone = "سرد (مایل به آبی)"
+    else:
+        color_tone = "متعادل و طبیعی"
+
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    sharpness = "واضح و شارپ" if lap_var >= 85.0 else "کمی نرم یا کم‌جزئیات"
+    return lighting, color_tone, sharpness
+
+
 def _build_persian_answer(
     question: str,
     width: int,
     height: int,
-    brightness: float,
+    lighting: str,
     objects: list[DetectedObject],
     selected_model: str | None,
 ) -> str:
     """Generate a clear Persian response based on image stats and detected objects."""
-    lighting = "روشن" if brightness >= 140 else ("تاریک" if brightness < 70 else "متعادل")
     if objects:
         names = "، ".join(
             f"#{idx} {obj.label_fa} ({int(obj.confidence * 100)}%)"
@@ -110,7 +137,7 @@ class VisionQAPack(PackInterface):
 
     pack_id = "pack_vision_qa"
     name = "پرسش و پاسخ بینایی فارسی (Vision QA)"
-    version = "1.1.0"
+    version = "1.2.0"
     task_type = TaskType.QA
     supported_editions = [Edition.FREE, Edition.PRO]
     input_schema = VisionQAInput
@@ -236,7 +263,7 @@ class VisionQAPack(PackInterface):
 
             selected_spec = self._resolve_model(model_id, free_vs_pro_gate)
             height, width = img_bgr.shape[:2]
-            brightness = float(np.mean(img_bgr))
+            lighting, color_tone, sharpness = _analyze_visual_aesthetics(img_bgr)
             detected: list[DetectedObject] = []
 
             if selected_spec is not None:
@@ -267,7 +294,7 @@ class VisionQAPack(PackInterface):
                 question=question,
                 width=width,
                 height=height,
-                brightness=brightness,
+                lighting=lighting,
                 objects=detected,
                 selected_model=selected_id,
             )
@@ -279,6 +306,9 @@ class VisionQAPack(PackInterface):
                 answer_fa=answer_fa,
                 image_width=width,
                 image_height=height,
+                lighting_status=lighting,
+                color_tone_fa=color_tone,
+                sharpness_status=sharpness,
                 detected_objects=detected,
                 annotated_image_b64=annotated_b64,
                 inference_mode=inference_mode,
@@ -326,8 +356,7 @@ class VisionQAPack(PackInterface):
 
             selected_spec = self._resolve_model(model_id, free_vs_pro_gate)
             height, width = img_bgr.shape[:2]
-            brightness = float(np.mean(img_bgr))
-            lighting = "روشن" if brightness >= 140 else ("تاریک" if brightness < 70 else "متعادل")
+            lighting, _, _ = _analyze_visual_aesthetics(img_bgr)
 
             detected: list[DetectedObject] = []
             selected_id: str | None = None

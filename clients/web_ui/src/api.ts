@@ -73,6 +73,9 @@ export interface VisionQAResponse {
   answer_fa: string;
   image_width: number;
   image_height: number;
+  lighting_status: string;
+  color_tone_fa: string;
+  sharpness_status: string;
   detected_objects: DetectedObject[];
   annotated_image_b64: string | null;
   inference_mode: string;
@@ -91,6 +94,30 @@ export interface ProVisionReport {
   selected_model_id: string | null;
   executive_summary_fa: string;
   report_text_fa: string;
+  elapsed_ms: number;
+}
+
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface VisualSceneContext {
+  image_width: number;
+  image_height: number;
+  lighting_status: string;
+  color_tone_fa: string;
+  sharpness_status: string;
+  inference_mode: string;
+  selected_model_id: string | null;
+  detected_objects: DetectedObject[];
+}
+
+export interface CopilotChatResponse {
+  reply_fa: string;
+  suggestions_fa: string[];
+  engine_mode: string;
+  in_domain: boolean;
   elapsed_ms: number;
 }
 
@@ -186,6 +213,24 @@ export async function generateProVisionReport(
     const err = await res.json().catch(() => ({ detail: "این قابلیت مخصوص نسخه Pro است" }));
     throw new Error(err.detail || "این قابلیت مخصوص نسخه Pro است");
   }
+  return res.json();
+}
+
+export async function sendCopilotMessage(
+  message: string,
+  history: ChatTurn[],
+  visualContext: VisualSceneContext | null
+): Promise<CopilotChatResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/copilot/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message,
+      history,
+      visual_context: visualContext
+    })
+  });
+  if (!res.ok) throw new Error("خطا در ارتباط با دستیار بینایی");
   return res.json();
 }
 

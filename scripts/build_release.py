@@ -60,7 +60,7 @@ echo ==================================================
 echo   PARSA AI v1.0 - در حال راه‌اندازی...
 echo ==================================================
 
-start "PARSA AI Server" /min cmd /c ".venv\Scripts\python.exe -m uvicorn services.api_gateway.main:app --host 127.0.0.1 --port 8765"
+start "PARSA AI" /min .venv\Scripts\python.exe -m uvicorn services.api_gateway.main:app --port 8765
 timeout /t 2 /nobreak > nul
 start "" "http://127.0.0.1:8765"
 
@@ -135,7 +135,10 @@ def build_release() -> Path:
     (target_dir / "README_FA.txt").write_text(README_FA, encoding="utf-8")
 
     zip_base = release_root / RELEASE_NAME
-    zip_path = Path(shutil.make_archive(str(zip_base), "zip", root_dir=release_root, base_dir=RELEASE_NAME))
+    archive = shutil.make_archive(
+        str(zip_base), "zip", root_dir=release_root, base_dir=RELEASE_NAME
+    )
+    zip_path = Path(archive)
     size_mb = round(zip_path.stat().st_size / (1024 * 1024), 2)
     print(f"Release folder : {target_dir}")
     print(f"Release ZIP    : {zip_path} ({size_mb} MB)")

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   activateLicenseKey,
   analyzeVisionQA,
+  ChatTurn,
   fetchEditions,
   fetchHardware,
   fetchInfo,
@@ -15,9 +16,11 @@ import {
   PackMetadata,
   PlatformInfo,
   ProVisionReport,
+  sendCopilotMessage,
   synthesizeSpeechUrl,
   VisionQAModelOption,
-  VisionQAResponse
+  VisionQAResponse,
+  VisualSceneContext
 } from "./api";
 import { generateQrDataUrl } from "./qrcode";
 
@@ -42,6 +45,23 @@ export default function App() {
   const [loadingQA, setLoadingQA] = useState(false);
   const [loadingPro, setLoadingPro] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+
+  const [chatMessages, setChatMessages] = useState<ChatTurn[]>([
+    {
+      role: "assistant",
+      content:
+        "سلام! من دستیار هوشمند بینایی PARSA AI هستم. در کنار مدل‌های YOLO، حالت عکس، نورپردازی، امکانات و جزئیات تصویر را تحلیل می‌کنم. یک تصویر تحلیل کنید و هر سؤالی دارید بپرسید."
+    }
+  ]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatSuggestions, setChatSuggestions] = useState<string[]>([
+    "حالت و فضای این عکس چطوره؟",
+    "امکانات و جزئیات عکس رو بگو",
+    "موقعیت مکانی اشیا در کادر کجاست؟",
+    "یک توضیح حرفه‌ای برای این عکس بنویس"
+  ]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [latestScene, setLatestScene] = useState<VisualSceneContext | null>(null);
 
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -69,7 +89,7 @@ export default function App() {
       });
       setEditions(map);
     } catch {
-      setError("ارتباط با سرور PARSA AI برقرار نشد. مطمئن شوید برنامه در حال اجراست.");
+      setError("ارتباط با سرور PARSA AI برقرار نشد. مطمئن شوید سرویس روشن است.");
     }
   }
 
@@ -154,6 +174,16 @@ export default function App() {
     try {
       const res = await analyzeVisionQA(selectedFile, question, selectedModelId);
       setQaResult(res);
+      setLatestScene({
+        image_width: res.image_width,
+        image_height: res.image_height,
+        lighting_status: res.lighting_status,
+        color_tone_fa: res.color_tone_fa,
+        sharpness_status: res.sharpness_status,
+        inference_mode: res.inference_mode,
+        selected_model_id: res.selected_model_id,
+        detected_objects: res.detected_objects
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در تحلیل تصویر");
     } finally {
@@ -171,6 +201,29 @@ export default function App() {
       setError(err instanceof Error ? err.message : "خطا در دریافت گزارش Pro");
     } finally {
       setLoadingPro(false);
+    }
+  }
+
+  async function handleSendChat(customText?: string) {
+    const text = (customText ?? chatInput).trim();
+    if (!text || chatLoading) return;
+    const nextHistory: ChatTurn[] = [...chatMessages, { role: "user", content: text }];
+    setChatMessages(nextHistory);
+    if (!customText) setChatInput("");
+    setChatLoading(true);
+    try {
+      const resp = await sendCopilotMessage(text, nextHistory, latestScene);
+      setChatMessages([...nextHistory, { role: "assistant", content: resp.reply_fa }]);
+      if (resp.suggestions_fa.length > 0) {
+        setChatSuggestions(resp.suggestions_fa);
+      }
+    } catch {
+      setChatMessages([
+        ...nextHistory,
+        { role: "assistant", content: "خطا در ارتباط با دستیار بینایی رخ داد." }
+      ]);
+    } finally {
+      setChatLoading(false);
     }
   }
 
@@ -261,7 +314,7 @@ export default function App() {
                 <div>
                   <strong>{pack.name}</strong>
                   <div className="muted" style={{ fontSize: "0.82rem", marginTop: 4 }}>
-                    نسخه نرم‌افزار: {pack.version} • {pack.model_ids.length} موتور YOLO
+                    نسخه نرم‌افزار: {pack.version} • {pack.model_ids.length} موتور YOLO + دستیار بینایی
                   </div>
                 </div>
                 <span className={`badge ${activeEdition === "pro" ? "pro" : ""}`}>
@@ -286,7 +339,7 @@ export default function App() {
         </section>
       </div>
 
-      <section className="card">
+      <section className="card" style={{ marginBottom: 20 }}>
         <h2>تحلیل هوشمند تصویر و کادربندی اشیا</h2>
         <form className="qa-form" onSubmit={handleAnalyze}>
           <input
@@ -411,7 +464,7 @@ export default function App() {
               </button>
             </div>
             <div className="muted" style={{ fontSize: "0.85rem", marginTop: 8 }}>
-              مدل: {qaResult.selected_model_id ?? "تحلیل پایه"} • ابعاد: {qaResult.image_width}×{qaResult.image_height} • زمان پردازش: {qaResult.elapsed_ms} ms
+              مدل: {qaResult.selected_model_id ?? "تحلیل پایه"} • نور: {qaResult.lighting_status} • رنگ: {qaResult.color_tone_fa} • وضوح: {qaResult.sharpness_status} • زمان: {qaResult.elapsed_ms} ms
             </div>
           </div>
         )}
@@ -434,6 +487,107 @@ export default function App() {
             </pre>
           </div>
         )}
+      </section>
+
+      <section className="card">
+        <h2>دستیار هوشمند بینایی پارسا (Vision Copilot)</h2>
+        <p className="muted" style={{ fontSize: "0.84rem", marginTop: -4, marginBottom: 12 }}>
+          هوش مصنوعی سبک و گفت‌وگومحور در کنار YOLO برای بررسی حالت عکس، امکانات و جزئیات صحنه
+        </p>
+
+        <div
+          style={{
+            maxHeight: 280,
+            overflowY: "auto",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+            padding: 12,
+            borderRadius: 12,
+            background: "rgba(7, 11, 20, 0.65)",
+            border: "1px solid rgba(148, 163, 184, 0.16)",
+            marginBottom: 12
+          }}
+        >
+          {chatMessages.map((m, idx) => (
+            <div
+              key={idx}
+              style={{
+                alignSelf: m.role === "user" ? "flex-start" : "flex-end",
+                maxWidth: "85%",
+                padding: "10px 14px",
+                borderRadius: 12,
+                background:
+                  m.role === "user"
+                    ? "rgba(56, 189, 248, 0.18)"
+                    : "rgba(168, 85, 247, 0.16)",
+                border:
+                  m.role === "user"
+                    ? "1px solid rgba(56, 189, 248, 0.35)"
+                    : "1px solid rgba(168, 85, 247, 0.35)",
+                whiteSpace: "pre-wrap",
+                fontSize: "0.9rem"
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <span>{m.content}</span>
+                {m.role === "assistant" && (
+                  <button
+                    type="button"
+                    onClick={() => speakPersianText(m.content)}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      color: "#cbd5e1",
+                      cursor: "pointer"
+                    }}
+                    title="پخش صوتی پاسخ"
+                  >
+                    🔊
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+          {chatSuggestions.map((sug, i) => (
+            <button
+              key={i}
+              type="button"
+              className="btn btn-secondary"
+              style={{ fontSize: "0.8rem", padding: "6px 10px" }}
+              onClick={() => handleSendChat(sug)}
+            >
+              {sug}
+            </button>
+          ))}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSendChat();
+          }}
+          style={{ display: "flex", gap: 8 }}
+        >
+          <input
+            type="text"
+            className="input-text"
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder="درباره حالت عکس، نور، امکانات یا اشیای تصویر سؤال بپرسید..."
+          />
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={chatLoading || !chatInput.trim()}
+            style={{ whiteSpace: "nowrap" }}
+          >
+            {chatLoading ? "..." : "ارسال"}
+          </button>
+        </form>
       </section>
     </div>
   );

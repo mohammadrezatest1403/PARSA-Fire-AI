@@ -40,7 +40,6 @@ _ensure_standard_streams(_APP_DIR)
 
 import psutil  # type: ignore[import-untyped]  # noqa: E402
 import uvicorn  # noqa: E402
-
 from parsa_core.app import create_app, get_local_network_urls  # noqa: E402
 from parsa_core.config import Settings  # noqa: E402
 

@@ -5,7 +5,7 @@ import os
 import secrets
 import socket
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -19,6 +19,12 @@ from starlette.types import Scope
 
 from parsa_core.audio import AudioCapabilities, OfflineTTSEngine, SpeechRequest
 from parsa_core.config import Settings, settings
+from parsa_core.copilot import (
+    CopilotChatRequest,
+    CopilotChatResponse,
+    CopilotStatus,
+    ParsaVisionCopilot,
+)
 from parsa_core.edition_manager import EditionManager, PackEditionStatus
 from parsa_core.hardware import HardwareProfile, detect_hardware
 from parsa_core.model_manager import ModelManager, ModelStatus
@@ -127,6 +133,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     model_manager = ModelManager(models_dir=cfg.models_dir)
     edition_manager = EditionManager(db_path=cfg.db_path)
     tts_engine = OfflineTTSEngine(models_dir=cfg.models_dir)
+    vision_copilot = ParsaVisionCopilot(models_dir=cfg.models_dir)
     pack_loader = PackLoader(
         packs_dir=cfg.packs_dir,
         model_manager=model_manager,
@@ -142,6 +149,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.state.model_manager = model_manager
     app.state.edition_manager = edition_manager
     app.state.tts_engine = tts_engine
+    app.state.vision_copilot = vision_copilot
     app.state.pack_loader = pack_loader
 
     app.add_middleware(
@@ -206,6 +214,14 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             headers={"X-TTS-Backend": backend_used},
         )
 
+    @app.get("/api/v1/copilot/status", response_model=CopilotStatus, tags=["copilot"])
+    async def copilot_status() -> CopilotStatus:
+        return vision_copilot.get_status()
+
+    @app.post("/api/v1/copilot/chat", response_model=CopilotChatResponse, tags=["copilot"])
+    async def copilot_chat(payload: CopilotChatRequest) -> CopilotChatResponse:
+        return vision_copilot.chat(payload)
+
     @app.get("/api/v1/packs", response_model=list[PackMetadata], tags=["packs"])
     async def list_packs() -> list[PackMetadata]:
         return pack_loader.list_metadata()
@@ -246,7 +262,6 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"Pack '{pack_id}' not found.")
         return edition_manager.set_edition(pack_id, payload.edition)
 
-    # Serve compiled React PWA directly with guaranteed MIME types on all Windows systems
     dist_dir = _resolve_web_dist(cfg.web_dist_dir)
     index_file = dist_dir / "index.html"
     assets_dir = dist_dir / "assets"
@@ -265,7 +280,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         candidate = dist_dir / pwa_file
         if candidate.is_file():
 
-            def _make_static_route(file_path: Path):
+            def _make_static_route(
+                file_path: Path,
+            ) -> Callable[[], Awaitable[FileResponse]]:
                 async def _serve_file() -> FileResponse:
                     suffix = file_path.suffix.lower()
                     media = None
