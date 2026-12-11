@@ -1,4 +1,4 @@
-"""Standalone Windows Desktop .exe entry point with self-healing port & instance control."""
+"""Standalone Windows Desktop .exe launcher with an explicit On/Off Power button."""
 
 import os
 import socket
@@ -38,7 +38,7 @@ def _ensure_standard_streams(app_dir: Path) -> None:
 _APP_DIR, _RES_DIR = _get_runtime_paths()
 _ensure_standard_streams(_APP_DIR)
 
-import psutil  # noqa: E402
+import psutil  # type: ignore[import-untyped]  # noqa: E402
 import uvicorn  # noqa: E402
 
 from parsa_core.app import create_app, get_local_network_urls  # noqa: E402
@@ -91,11 +91,8 @@ def _is_port_free(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) != 0
 
 
-def _prepare_port(preferred_port: int = 8765) -> tuple[int, bool]:
-    """Handle already-running PARSA AI instances, clean stale ones, or pick a free port.
-
-    Returns (port_to_use, already_running_healthy).
-    """
+def _prepare_port(preferred_port: int = 8765) -> int:
+    """Clean stale PARSA_AI listeners on preferred_port or pick the next free port."""
     current_pid = os.getpid()
     listeners: list[tuple[str, int | None]] = []
     try:
@@ -106,11 +103,6 @@ def _prepare_port(preferred_port: int = 8765) -> tuple[int, bool]:
         pass
 
     if listeners:
-        bound_all = any(ip in {"0.0.0.0", "::"} for ip, _ in listeners)
-        if bound_all and _is_healthy(preferred_port):
-            return preferred_port, True
-
-        # Clean up stale/localhost-only PARSA_AI.exe processes holding the port
         killed_any = False
         for _, pid in listeners:
             if pid is None or pid == current_pid:
@@ -128,18 +120,88 @@ def _prepare_port(preferred_port: int = 8765) -> tuple[int, bool]:
                     killed_any = True
                 except Exception:  # noqa: BLE001
                     pass
-
         if killed_any:
             time.sleep(0.4)
 
     if _is_port_free(preferred_port):
-        return preferred_port, False
+        return preferred_port
 
     for candidate in range(preferred_port + 1, preferred_port + 30):
         if _is_port_free(candidate):
-            return candidate, False
+            return candidate
 
-    return preferred_port, False
+    return preferred_port
+
+
+class ServerController:
+    """Controls starting and stopping the embedded FastAPI/Uvicorn server cleanly."""
+
+    def __init__(self, app_dir: Path, res_dir: Path) -> None:
+        self.app_dir = app_dir
+        self.res_dir = res_dir
+        self.port = 8765
+        self.is_running = False
+        self._server: uvicorn.Server | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self, auto_open: bool = True) -> tuple[bool, int]:
+        if self.is_running and _is_healthy(self.port):
+            if auto_open:
+                _open_app_window(f"http://127.0.0.1:{self.port}")
+            return True, self.port
+
+        self.port = _prepare_port(8765)
+        packs_path = self.app_dir / "products"
+        if not packs_path.is_dir():
+            packs_path = self.res_dir / "products"
+
+        web_dist_path = self.res_dir / "web_dist"
+        if not web_dist_path.is_dir():
+            web_dist_path = self.app_dir / "clients" / "web_ui" / "dist"
+
+        cfg = Settings(
+            host="0.0.0.0",
+            port=self.port,
+            models_dir=str(self.app_dir / "models"),
+            packs_dir=str(packs_path),
+            db_path=str(self.app_dir / "parsa_ai.db"),
+            web_dist_dir=str(web_dist_path),
+        )
+
+        fastapi_app = create_app(cfg)
+        config = uvicorn.Config(
+            fastapi_app,
+            host=cfg.host,
+            port=cfg.port,
+            log_level="warning",
+            log_config=None,
+            use_colors=False,
+            access_log=False,
+        )
+        server = uvicorn.Server(config)
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+
+        self._server = server
+        self._thread = thread
+
+        if _wait_for_server(self.port):
+            self.is_running = True
+            if auto_open:
+                _open_app_window(f"http://127.0.0.1:{self.port}")
+            return True, self.port
+
+        self.stop()
+        return False, self.port
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.should_exit = True
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=3.0)
+        self._server = None
+        self._thread = None
+        self.is_running = False
 
 
 def main() -> None:
@@ -147,150 +209,182 @@ def main() -> None:
     _ensure_standard_streams(app_dir)
     os.chdir(app_dir)
 
-    active_port, already_running = _prepare_port(8765)
-    local_url = f"http://127.0.0.1:{active_port}"
+    controller = ServerController(app_dir=app_dir, res_dir=res_dir)
 
-    # If a healthy instance is already running on 0.0.0.0, just open its window and exit
-    if already_running:
-        _open_app_window(local_url)
-        return
+    import tkinter as tk
 
-    packs_path = app_dir / "products"
-    if not packs_path.is_dir():
-        packs_path = res_dir / "products"
+    root = tk.Tk()
+    root.title("PARSA AI v1.0 - کنترل پنل")
+    root.geometry("420x300")
+    root.resizable(False, False)
+    root.configure(bg="#0f172a")
 
-    web_dist_path = res_dir / "web_dist"
-    if not web_dist_path.is_dir():
-        web_dist_path = app_dir / "clients" / "web_ui" / "dist"
+    tk.Label(
+        root,
+        text="PARSA AI v1.0",
+        fg="#38bdf8",
+        bg="#0f172a",
+        font=("Tahoma", 14, "bold"),
+    ).pack(pady=(16, 4))
 
-    cfg = Settings(
-        host="0.0.0.0",
-        port=active_port,
-        models_dir=str(app_dir / "models"),
-        packs_dir=str(packs_path),
-        db_path=str(app_dir / "parsa_ai.db"),
-        web_dist_dir=str(web_dist_path),
+    status_var = tk.StringVar(value="● وضعیت سرویس: خاموش")
+    status_label = tk.Label(
+        root,
+        textvariable=status_var,
+        fg="#ef4444",
+        bg="#0f172a",
+        font=("Tahoma", 10, "bold"),
     )
+    status_label.pack(pady=(2, 10))
 
-    fastapi_app = create_app(cfg)
-    config = uvicorn.Config(
-        fastapi_app,
-        host=cfg.host,
-        port=cfg.port,
-        log_level="warning",
-        log_config=None,
-        use_colors=False,
-        access_log=False,
+    mobile_var = tk.StringVar(value="برای اتصال کامپیوتر و گوشی، دکمه روشن را بزنید")
+    mobile_label = tk.Label(
+        root,
+        textvariable=mobile_var,
+        fg="#cbd5e1",
+        bg="#0f172a",
+        font=("Tahoma", 9),
     )
-    server = uvicorn.Server(config)
+    mobile_label.pack(pady=(0, 14))
 
-    server_thread = threading.Thread(target=server.run, daemon=True)
-    server_thread.start()
+    busy = {"flag": False}
 
-    if _wait_for_server(cfg.port):
-        _open_app_window(local_url)
+    def _refresh_ui() -> None:
+        if controller.is_running:
+            net_info = get_local_network_urls(controller.port)
+            mob_url = (
+                net_info.mobile_urls[0]
+                if net_info.mobile_urls
+                else f"http://127.0.0.1:{controller.port}"
+            )
+            status_var.set("● وضعیت سرویس: روشن (آماده استفاده)")
+            status_label.configure(fg="#10b981")
+            mobile_var.set(f"آدرس اتصال گوشی (Wi-Fi):\n{mob_url}")
+            mobile_label.configure(fg="#a855f7", font=("Tahoma", 9, "bold"))
+            power_btn.configure(
+                text="خاموش کردن سرویس  ⏻",
+                bg="#ef4444",
+                fg="#ffffff",
+                state="normal",
+            )
+            open_btn.configure(state="normal")
+            copy_btn.configure(state="normal")
+        else:
+            status_var.set("● وضعیت سرویس: خاموش")
+            status_label.configure(fg="#ef4444")
+            mobile_var.set("برای اتصال کامپیوتر و گوشی، دکمه روشن را بزنید")
+            mobile_label.configure(fg="#cbd5e1", font=("Tahoma", 9))
+            power_btn.configure(
+                text="روشن کردن PARSA AI  ⏻",
+                bg="#10b981",
+                fg="#070b14",
+                state="normal",
+            )
+            open_btn.configure(state="disabled")
+            copy_btn.configure(state="disabled")
 
-    try:
-        import tkinter as tk
+    def _toggle_power() -> None:
+        if busy["flag"]:
+            return
+        busy["flag"] = True
+        power_btn.configure(state="disabled")
 
-        net_info = get_local_network_urls(cfg.port)
-        mobile_text = (
+        if not controller.is_running:
+            status_var.set("● در حال روشن کردن سرویس...")
+            status_label.configure(fg="#f59e0b")
+
+            def _worker_start() -> None:
+                controller.start(auto_open=True)
+                busy["flag"] = False
+                root.after(0, _refresh_ui)
+
+            threading.Thread(target=_worker_start, daemon=True).start()
+        else:
+            status_var.set("● در حال خاموش کردن سرویس...")
+            status_label.configure(fg="#f59e0b")
+
+            def _worker_stop() -> None:
+                controller.stop()
+                busy["flag"] = False
+                root.after(0, _refresh_ui)
+
+            threading.Thread(target=_worker_stop, daemon=True).start()
+
+    power_btn = tk.Button(
+        root,
+        text="روشن کردن PARSA AI  ⏻",
+        command=_toggle_power,
+        bg="#10b981",
+        fg="#070b14",
+        font=("Tahoma", 11, "bold"),
+        width=24,
+        pady=8,
+        relief="flat",
+        cursor="hand2",
+    )
+    power_btn.pack(pady=(0, 14))
+
+    btn_frame = tk.Frame(root, bg="#0f172a")
+    btn_frame.pack(pady=4)
+
+    open_btn = tk.Button(
+        btn_frame,
+        text="باز کردن صفحه برنامه",
+        command=lambda: _open_app_window(f"http://127.0.0.1:{controller.port}"),
+        bg="#38bdf8",
+        fg="#070b14",
+        font=("Tahoma", 9, "bold"),
+        padx=10,
+        pady=6,
+        relief="flat",
+        state="disabled",
+    )
+    open_btn.pack(side="left", padx=4)
+
+    def _copy_mobile_url() -> None:
+        net_info = get_local_network_urls(controller.port)
+        mob_url = (
             net_info.mobile_urls[0]
             if net_info.mobile_urls
-            else "به وای‌فای متصل شوید"
+            else f"http://127.0.0.1:{controller.port}"
         )
+        root.clipboard_clear()
+        root.clipboard_append(mob_url)
 
-        root = tk.Tk()
-        root.title("PARSA AI v1.0")
-        root.geometry("410x255")
-        root.resizable(False, False)
-        root.configure(bg="#0f172a")
+    copy_btn = tk.Button(
+        btn_frame,
+        text="کپی لینک گوشی",
+        command=_copy_mobile_url,
+        bg="#334155",
+        fg="#f1f5f9",
+        font=("Tahoma", 9, "bold"),
+        padx=10,
+        pady=6,
+        relief="flat",
+        state="disabled",
+    )
+    copy_btn.pack(side="left", padx=4)
 
-        tk.Label(
-            root,
-            text="PARSA AI v1.0 در حال اجراست",
-            fg="#38bdf8",
-            bg="#0f172a",
-            font=("Tahoma", 12, "bold"),
-        ).pack(pady=(16, 6))
+    def _shutdown() -> None:
+        controller.stop()
+        root.destroy()
+        time.sleep(0.1)
+        os._exit(0)
 
-        tk.Label(
-            root,
-            text=f"آدرس دسکتاپ: {local_url}",
-            fg="#f1f5f9",
-            bg="#0f172a",
-            font=("Tahoma", 9),
-        ).pack(pady=2)
+    tk.Button(
+        btn_frame,
+        text="خروج",
+        command=_shutdown,
+        bg="#475569",
+        fg="#ffffff",
+        font=("Tahoma", 9, "bold"),
+        padx=10,
+        pady=6,
+        relief="flat",
+    ).pack(side="left", padx=4)
 
-        tk.Label(
-            root,
-            text="آدرس اتصال گوشی (iOS / Android):",
-            fg="#cbd5e1",
-            bg="#0f172a",
-            font=("Tahoma", 9),
-        ).pack(pady=(8, 0))
-
-        tk.Label(
-            root,
-            text=mobile_text,
-            fg="#a855f7",
-            bg="#0f172a",
-            font=("Tahoma", 10, "bold"),
-        ).pack(pady=(2, 14))
-
-        btn_frame = tk.Frame(root, bg="#0f172a")
-        btn_frame.pack(pady=4)
-
-        tk.Button(
-            btn_frame,
-            text="باز کردن برنامه",
-            command=lambda: _open_app_window(local_url),
-            bg="#38bdf8",
-            fg="#070b14",
-            font=("Tahoma", 9, "bold"),
-            padx=12,
-            pady=6,
-            relief="flat",
-        ).pack(side="left", padx=4)
-
-        def _copy_mobile_url() -> None:
-            root.clipboard_clear()
-            root.clipboard_append(mobile_text)
-
-        tk.Button(
-            btn_frame,
-            text="کپی لینک گوشی",
-            command=_copy_mobile_url,
-            bg="#334155",
-            fg="#f1f5f9",
-            font=("Tahoma", 9, "bold"),
-            padx=12,
-            pady=6,
-            relief="flat",
-        ).pack(side="left", padx=4)
-
-        def _shutdown() -> None:
-            server.should_exit = True
-            root.destroy()
-            time.sleep(0.15)
-            os._exit(0)
-
-        tk.Button(
-            btn_frame,
-            text="خروج کامل",
-            command=_shutdown,
-            bg="#ef4444",
-            fg="#ffffff",
-            font=("Tahoma", 9, "bold"),
-            padx=12,
-            pady=6,
-            relief="flat",
-        ).pack(side="left", padx=4)
-
-        root.protocol("WM_DELETE_WINDOW", _shutdown)
-        root.mainloop()
-    except Exception:  # noqa: BLE001
-        server_thread.join()
+    root.protocol("WM_DELETE_WINDOW", _shutdown)
+    root.mainloop()
 
 
 if __name__ == "__main__":
