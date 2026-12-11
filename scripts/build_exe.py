@@ -4,6 +4,7 @@ import importlib.util
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -22,14 +23,33 @@ def _ensure_web_dist() -> Path:
     return dist_dir
 
 
+def _move_with_retry(src: Path, dst: Path, retries: int = 6) -> None:
+    """Move PyInstaller output folder safely even if Windows Defender briefly locks files."""
+    for attempt in range(retries):
+        try:
+            if dst.exists():
+                shutil.rmtree(dst, ignore_errors=True)
+            src.rename(dst)
+            return
+        except PermissionError:
+            if attempt < retries - 1:
+                time.sleep(0.8)
+            else:
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+                shutil.rmtree(src, ignore_errors=True)
+
+
 def build_windows_exe() -> Path:
     _ensure_pyinstaller()
     dist_dir = _ensure_web_dist()
 
     release_root = Path("release")
+    built_dir = release_root / "PARSA_AI"
     exe_bundle_dir = release_root / "PARSA_AI_Windows"
+    if built_dir.exists():
+        shutil.rmtree(built_dir, ignore_errors=True)
     if exe_bundle_dir.exists():
-        shutil.rmtree(exe_bundle_dir)
+        shutil.rmtree(exe_bundle_dir, ignore_errors=True)
 
     cmd = [
         sys.executable,
@@ -77,8 +97,8 @@ def build_windows_exe() -> Path:
     ]
     subprocess.run(cmd, check=True)
 
-    built_dir = release_root / "PARSA_AI"
-    built_dir.rename(exe_bundle_dir)
+    time.sleep(0.5)
+    _move_with_retry(built_dir, exe_bundle_dir)
 
     local_models = Path("models")
     if local_models.is_dir():
