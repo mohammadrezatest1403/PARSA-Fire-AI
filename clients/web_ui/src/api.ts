@@ -75,6 +75,13 @@ export interface FireDetectionResponse {
   consecutive_alert_frames: number;
   fire_count: number;
   smoke_count: number;
+  fire_stage: string;
+  flicker_score: number;
+  upward_drift_score: number;
+  growth_rate_pct_per_sec: number;
+  low_light_enhanced: boolean;
+  false_alarm_filtered_count: number;
+  physics_summary_fa: string;
   status_title_fa: string;
   advice_fa: string;
   image_width: number;
@@ -97,6 +104,13 @@ export interface VisualSceneContext {
   alert_level: string;
   fire_count: number;
   smoke_count: number;
+  fire_stage: string;
+  flicker_score: number;
+  upward_drift_score: number;
+  growth_rate_pct_per_sec: number;
+  low_light_enhanced: boolean;
+  false_alarm_filtered_count: number;
+  physics_summary_fa: string;
   lighting_status: string;
   inference_mode: string;
   selected_model_id: string | null;

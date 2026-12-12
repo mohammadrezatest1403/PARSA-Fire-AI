@@ -1,21 +1,26 @@
-"""Specialized Fire & Smoke Detection capability pack for PARSA Fire AI."""
+﻿"""Specialized Fire & Smoke Detection capability pack with Spatio-Temporal Physics."""
 
 import time
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+
 from parsa_core.config import settings
 from parsa_core.hardware import detect_hardware
 from parsa_core.model_manager import ModelSpec
 from parsa_core.pack_api import Edition, EditionGateFn, PackInterface, TaskType
 from parsa_core.pipeline import decode_image_bytes
-from pydantic import BaseModel, Field
-
 from products.pack_fire_smoke.detector import (
     FireSmokeDetector,
     describe_fire_zone_fa,
     render_fire_alert_image_b64,
+)
+from products.pack_fire_smoke.physics import (
+    FirePhysicsAnalyzer,
+    FireStage,
+    enhance_low_light_bgr,
 )
 
 
@@ -47,7 +52,7 @@ class FireDetectionInput(BaseModel):
 
 
 class FireDetectionOutput(BaseModel):
-    """Structured Persian Fire & Smoke Detection response."""
+    """Structured Persian Fire & Smoke Detection response with physics telemetry."""
 
     pack_id: str
     alert_level: Literal["safe", "warning", "critical"]
@@ -55,6 +60,13 @@ class FireDetectionOutput(BaseModel):
     consecutive_alert_frames: int = 1
     fire_count: int
     smoke_count: int
+    fire_stage: FireStage = "none"
+    flicker_score: float = 0.0
+    upward_drift_score: float = 0.0
+    growth_rate_pct_per_sec: float = 0.0
+    low_light_enhanced: bool = False
+    false_alarm_filtered_count: int = 0
+    physics_summary_fa: str = "بدون حریق"
     status_title_fa: str
     advice_fa: str
     image_width: int
@@ -70,6 +82,8 @@ def _evaluate_fire_status(
     detections: list[FireDetectionItem],
     consecutive_frames: int,
     required_frames: int = 1,
+    fire_stage: FireStage = "none",
+    growth_rate: float = 0.0,
 ) -> tuple[Literal["safe", "warning", "critical"], bool, int, int, str, str]:
     fire_items = [d for d in detections if d.label_en.lower() in {"fire", "flame"}]
     smoke_items = [d for d in detections if d.label_en.lower() == "smoke"]
@@ -80,14 +94,19 @@ def _evaluate_fire_status(
         zones = "، ".join(dict.fromkeys(d.zone_fa for d in fire_items))
         max_conf = int(max(d.confidence for d in fire_items) * 100)
         confirmed = consecutive_frames >= required_frames
-        title = (
-            "هشدار بحرانی: آتش‌سوزی شناسایی شد!"
-            if confirmed
-            else f"در حال تأیید شعله ({consecutive_frames}/{required_frames})..."
+        if fire_stage == "flashover_risk" and confirmed:
+            title = "هشدار فوق‌بحرانی: حریق در حال گسترش سریع!"
+        elif confirmed:
+            title = "هشدار بحرانی: آتش‌سوزی شناسایی شد!"
+        else:
+            title = f"در حال تأیید فیزیکی شعله ({consecutive_frames}/{required_frames})..."
+
+        growth_note = (
+            f" (نرخ رشد {growth_rate}% در ثانیه)" if growth_rate > 5.0 else ""
         )
         advice = (
-            f"هشدار! {fire_count} کانون شعله آتش در {zones} با اطمینان {max_conf}% شناسایی شد. "
-            "فوراً محل را بررسی و ایمن‌سازی کنید."
+            f"هشدار! {fire_count} کانون شعله آتش در {zones} با اطمینان {max_conf}%{growth_note} "
+            "شناسایی شد. فوراً محل را بررسی و ایمن‌سازی کنید."
         )
         return "critical", confirmed, fire_count, smoke_count, title, advice
 
@@ -96,9 +115,9 @@ def _evaluate_fire_status(
         max_conf = int(max(d.confidence for d in smoke_items) * 100)
         confirmed = consecutive_frames >= required_frames
         title = (
-            "هشدار: دود در محیط مشاهده شد!"
+            "هشدار اولیه: دود در محیط مشاهده شد!"
             if confirmed
-            else f"در حال تأیید دود ({consecutive_frames}/{required_frames})..."
+            else f"در حال تأیید حرکت دود ({consecutive_frames}/{required_frames})..."
         )
         advice = (
             f"توجه! {smoke_count} توده دود در {zones} با اطمینان {max_conf}% مشاهده شد. "
@@ -121,7 +140,7 @@ class FireSmokePack(PackInterface):
 
     pack_id = "pack_fire_smoke"
     name = "سامانه تشخیص هوشمند آتش‌سوزی و دود"
-    version = "1.0.0"
+    version = "1.1.0"
     task_type = TaskType.QA
     supported_editions = [Edition.FREE, Edition.PRO]
     input_schema = FireDetectionInput
@@ -154,6 +173,7 @@ class FireSmokePack(PackInterface):
             models_dir=pack_models_dir,
             prefer_gpu=prefer_gpu,
         )
+        self._physics = FirePhysicsAnalyzer(history_size=8)
         self._spec_map: dict[str, ModelSpec] = {
             spec.model_id: spec for spec in self.model_requirements
         }
@@ -200,6 +220,7 @@ class FireSmokePack(PackInterface):
         include_annotated: bool,
         free_vs_pro_gate: EditionGateFn,
         required_frames: int,
+        is_stream: bool,
     ) -> FireDetectionOutput:
         start = time.perf_counter()
         try:
@@ -210,11 +231,19 @@ class FireSmokePack(PackInterface):
         selected_spec = self._resolve_model(model_id, free_vs_pro_gate)
         height, width = img_bgr.shape[:2]
 
+        proc_bgr, low_light_boosted = enhance_low_light_bgr(img_bgr)
         raw_hits, inf_mode = self._detector.detect(
-            image_bgr=img_bgr,
+            image_bgr=proc_bgr,
             model_id=selected_spec.model_id if selected_spec else None,
             filename=selected_spec.filename if selected_spec else None,
             conf_threshold=conf_threshold,
+        )
+
+        filtered_hits, telemetry = self._physics.evaluate(
+            image_bgr=proc_bgr,
+            detections=raw_hits,
+            low_light_enhanced=low_light_boosted,
+            is_stream=is_stream,
         )
 
         items = [
@@ -225,7 +254,7 @@ class FireSmokePack(PackInterface):
                 bbox_xywh=h.bbox_xywh,
                 zone_fa=describe_fire_zone_fa(h.bbox_xywh, width, height),
             )
-            for h in raw_hits
+            for h in filtered_hits
         ]
 
         if required_frames > 1:
@@ -242,11 +271,13 @@ class FireSmokePack(PackInterface):
                 detections=items,
                 consecutive_frames=streak,
                 required_frames=required_frames,
+                fire_stage=telemetry.fire_stage,
+                growth_rate=telemetry.growth_rate_pct_per_sec,
             )
         )
 
         annotated_b64 = (
-            render_fire_alert_image_b64(img_bgr, raw_hits, alert_level)
+            render_fire_alert_image_b64(proc_bgr, filtered_hits, alert_level)
             if include_annotated
             else None
         )
@@ -259,6 +290,13 @@ class FireSmokePack(PackInterface):
             consecutive_alert_frames=streak,
             fire_count=fire_cnt,
             smoke_count=smoke_cnt,
+            fire_stage=telemetry.fire_stage,
+            flicker_score=telemetry.flicker_score,
+            upward_drift_score=telemetry.upward_drift_score,
+            growth_rate_pct_per_sec=telemetry.growth_rate_pct_per_sec,
+            low_light_enhanced=telemetry.low_light_enhanced,
+            false_alarm_filtered_count=telemetry.false_alarm_filtered_count,
+            physics_summary_fa=telemetry.physics_summary_fa,
             status_title_fa=title_fa,
             advice_fa=advice_fa,
             image_width=width,
@@ -301,6 +339,7 @@ class FireSmokePack(PackInterface):
                 include_annotated=include_annotated,
                 free_vs_pro_gate=free_vs_pro_gate,
                 required_frames=1,
+                is_stream=False,
             )
 
         @router.post("/detect-stream-frame", response_model=FireDetectionOutput)
@@ -310,7 +349,7 @@ class FireSmokePack(PackInterface):
             conf_threshold: Annotated[float, Form()] = 0.35,
             confirm_frames: Annotated[int, Form()] = 2,
         ) -> FireDetectionOutput:
-            """Stateful live camera endpoint requiring consecutive frame hits before alarm."""
+            """Stateful live camera endpoint with temporal physics & false-alarm filtering."""
             raw_bytes = await image.read()
             return self._run_detection(
                 raw_bytes=raw_bytes,
@@ -319,11 +358,13 @@ class FireSmokePack(PackInterface):
                 include_annotated=False,
                 free_vs_pro_gate=free_vs_pro_gate,
                 required_frames=max(1, min(10, confirm_frames)),
+                is_stream=True,
             )
 
         @router.post("/reset-monitor")
         async def reset_live_monitor() -> dict[str, str]:
             self._consecutive_hits = 0
+            self._physics.reset()
             return {"status": "reset"}
 
         return router

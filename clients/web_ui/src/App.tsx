@@ -535,7 +535,13 @@ export default function App() {
             <strong style={{ fontSize: "1.05rem", display: "block" }}>
               {activeAlert.status_title_fa}
             </strong>
-            <span style={{ fontSize: "0.88rem" }}>{activeAlert.advice_fa}</span>
+            <span style={{ fontSize: "0.88rem", display: "block" }}>{activeAlert.advice_fa}</span>
+            <span style={{ fontSize: "0.78rem", opacity: 0.9, marginTop: 4, display: "inline-block" }}>
+              ????? ?????: {activeAlert.physics_summary_fa}
+              {activeAlert.false_alarm_filtered_count > 0
+                ? ` | ????? ???? ????????: ${activeAlert.false_alarm_filtered_count}`
+                : ""}
+            </span>
           </div>
           <button
             type="button"
