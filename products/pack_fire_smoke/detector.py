@@ -65,7 +65,7 @@ def _detect_builtin_flame_smoke(
     cr = ycrcb[:, :, 1].astype(np.int16)
     cb = ycrcb[:, :, 2].astype(np.int16)
 
-    flame_mask = (
+    flame_mask: np.ndarray = (
         ((hue <= 28) | (hue >= 170))
         & (sat >= 135)
         & (val >= 190)
@@ -107,7 +107,7 @@ def _detect_builtin_flame_smoke(
         )
 
     if results:
-        smoke_mask = ((sat <= 45) & (val >= 135) & (val <= 225)).astype(np.uint8) * 255
+        smoke_mask: np.ndarray = ((sat <= 45) & (val >= 135) & (val <= 225)).astype(np.uint8) * 255
         smoke_mask = np.asarray(
             cv2.morphologyEx(smoke_mask, cv2.MORPH_OPEN, kernel), dtype=np.uint8
         )
