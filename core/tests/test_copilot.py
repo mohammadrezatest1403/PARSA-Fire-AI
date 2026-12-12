@@ -1,33 +1,10 @@
-"""Tests for PARSA Vision Copilot domain assistant and visual aesthetics telemetry."""
+"""Tests for specialized PARSA Fire Safety Copilot."""
 
-import cv2
-import numpy as np
 from fastapi.testclient import TestClient
 from parsa_core.app import create_app
 
 
-def _make_warm_bright_png() -> bytes:
-    img = np.full((140, 220, 3), (120, 175, 220), dtype=np.uint8)
-    ok, encoded = cv2.imencode(".png", img)
-    assert ok
-    return encoded.tobytes()
-
-
-def test_vision_qa_returns_aesthetics_telemetry() -> None:
-    client = TestClient(create_app())
-    resp = client.post(
-        "/api/v1/packs/pack_vision_qa/analyze",
-        files={"image": ("warm.png", _make_warm_bright_png(), "image/png")},
-        data={"question": "وضعیت این تصویر چطور است؟"},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["lighting_status"] == "روشن"
-    assert "گرم" in data["color_tone_fa"]
-    assert isinstance(data["sharpness_status"], str)
-
-
-def test_vision_copilot_mood_and_features_chat() -> None:
+def test_fire_safety_copilot_guidance_and_domain_guard() -> None:
     client = TestClient(create_app())
 
     status_resp = client.get("/api/v1/copilot/status")
@@ -35,47 +12,33 @@ def test_vision_copilot_mood_and_features_chat() -> None:
     assert status_resp.json()["available"] is True
 
     scene = {
-        "image_width": 800,
-        "image_height": 600,
-        "lighting_status": "روشن",
-        "color_tone_fa": "متعادل و طبیعی",
-        "sharpness_status": "واضح و شارپ",
-        "inference_mode": "onnx_multi_yolo",
-        "selected_model_id": "yolov8n-detector",
+        "image_width": 640,
+        "image_height": 480,
+        "alert_level": "critical",
+        "fire_count": 1,
+        "smoke_count": 1,
+        "lighting_status": "تاریک",
+        "inference_mode": "builtin_fire_sensor",
+        "selected_model_id": "builtin-fire-sensor",
         "detected_objects": [
             {
-                "label_en": "person",
-                "label_fa": "شخص",
-                "confidence": 0.92,
-                "bbox_xywh": [50, 90, 200, 420],
-            },
-            {
-                "label_en": "laptop",
-                "label_fa": "لپ‌تاپ",
-                "confidence": 0.87,
-                "bbox_xywh": [320, 280, 180, 140],
-            },
+                "label_en": "fire",
+                "label_fa": "آتش / شعله",
+                "confidence": 0.91,
+                "bbox_xywh": [210, 180, 140, 160],
+                "zone_fa": "مرکز تصویر",
+            }
         ],
     }
 
-    mood_resp = client.post(
+    chat_resp = client.post(
         "/api/v1/copilot/chat",
-        json={"message": "حالت و فضای این عکس چطوره؟", "history": [], "visual_context": scene},
+        json={"message": "نوع خاموش‌کننده مناسب چیست؟", "history": [], "visual_context": scene},
     )
-    assert mood_resp.status_code == 200
-    mood_data = mood_resp.json()
-    assert mood_data["in_domain"] is True
-    assert "روشن" in mood_data["reply_fa"]
-    assert "فضای کاری" in mood_data["reply_fa"]
-
-    features_resp = client.post(
-        "/api/v1/copilot/chat",
-        json={"message": "امکانات و جزئیات عکس رو بگو", "history": [], "visual_context": scene},
-    )
-    assert features_resp.status_code == 200
-    feat_data = features_resp.json()
-    assert "شخص" in feat_data["reply_fa"]
-    assert "لپ‌تاپ" in feat_data["reply_fa"]
+    assert chat_resp.status_code == 200
+    data = chat_resp.json()
+    assert data["in_domain"] is True
+    assert "CO2" in data["reply_fa"]
 
     off_resp = client.post(
         "/api/v1/copilot/chat",

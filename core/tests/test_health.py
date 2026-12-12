@@ -13,15 +13,15 @@ def test_health_endpoint() -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
-    assert data["service"] == "PARSA AI"
+    assert data["service"] == settings.app_name
     assert data["version"] == settings.version
 
 
 def test_platform_info_and_network_endpoints() -> None:
     client = TestClient(create_app())
     info = client.get("/api/v1/info").json()
-    assert info["name"] == "PARSA AI"
-    assert isinstance(info["loaded_packs"], list)
+    assert info["name"] == settings.app_name
+    assert info["loaded_packs"] == ["pack_fire_smoke"]
 
     net = client.get("/api/v1/system/network").json()
     assert net["local_url"] == f"http://127.0.0.1:{settings.port}"

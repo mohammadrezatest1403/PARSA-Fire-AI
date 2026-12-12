@@ -1,61 +1,33 @@
-"""Tests for offline HMAC license generation, verification, and Pro report unlocking."""
+"""Tests for offline license signing, verification, and Pro activation."""
 
 from pathlib import Path
 
-import cv2
-import numpy as np
 from fastapi.testclient import TestClient
 from parsa_core.app import create_app
 from parsa_core.config import Settings
-from parsa_core.edition_manager import generate_license_key, verify_license_key
-
-
-def _make_sample_png() -> bytes:
-    img = np.full((100, 140, 3), 160, dtype=np.uint8)
-    ok, encoded = cv2.imencode(".png", img)
-    assert ok
-    return encoded.tobytes()
+from parsa_core.license import generate_license_key, verify_license_key
 
 
 def test_license_key_sign_and_verify() -> None:
-    secret = "test-master-secret"
-    key = generate_license_key("pack_vision_qa", secret=secret, nonce="ABC123")
-    assert key.startswith("PARSA-VQA-PRO-ABC123-")
-    assert verify_license_key(key, secret=secret) == "pack_vision_qa"
+    secret = "test-fire-secret"
+    key = generate_license_key(secret=secret, packs=["pack_fire_smoke"], customer="factory-1")
+    payload = verify_license_key(license_key=key, secret=secret)
+    assert payload.edition == "pro"
+    assert payload.packs == ["pack_fire_smoke"]
 
 
-def test_customer_license_activation_unlocks_pro_report(tmp_path: Path) -> None:
-    secret = "seller-secret-key"
+def test_customer_license_activation_unlocks_fire_pro(tmp_path: Path) -> None:
+    secret = "test-fire-secret"
     cfg = Settings(
         models_dir=str(tmp_path / "models"),
-        db_path=str(tmp_path / "parsa.db"),
+        db_path=str(tmp_path / "fire.db"),
         license_secret=secret,
     )
     client = TestClient(create_app(cfg))
 
-    # 1. Before activation, Pro report is blocked
-    assert client.post("/api/v1/packs/pack_vision_qa/analyze-pro").status_code == 403
-
-    # 2. Tampered key is rejected
-    bad_resp = client.post(
-        "/api/v1/editions/activate",
-        json={"license_key": "PARSA-VQA-PRO-ABC123-000000000000"},
-    )
-    assert bad_resp.status_code == 400
-
-    # 3. Valid seller-generated key unlocks Pro
-    valid_key = generate_license_key("pack_vision_qa", secret=secret)
-    ok_resp = client.post("/api/v1/editions/activate", json={"license_key": valid_key})
-    assert ok_resp.status_code == 200
-    assert ok_resp.json()[0]["edition"] == "pro"
-
-    # 4. Pro analytical report endpoint now works with an image
-    report_resp = client.post(
-        "/api/v1/packs/pack_vision_qa/analyze-pro",
-        files={"image": ("test.png", _make_sample_png(), "image/png")},
-        data={"question": "گزارش کامل بده"},
-    )
-    assert report_resp.status_code == 200
-    data = report_resp.json()
-    assert data["edition"] == "pro"
-    assert "گزارش تحلیلی PARSA AI Pro" in data["report_text_fa"]
+    key = generate_license_key(secret=secret, packs=["pack_fire_smoke"])
+    act = client.post("/api/v1/editions/activate", json={"license_key": key})
+    assert act.status_code == 200
+    editions = act.json()
+    assert editions[0]["pack_id"] == "pack_fire_smoke"
+    assert editions[0]["edition"] == "pro"

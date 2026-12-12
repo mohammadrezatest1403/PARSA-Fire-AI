@@ -1,4 +1,4 @@
-"""Build a standalone Windows PARSA_AI.exe bundle with PyInstaller."""
+"""Build a standalone Windows PARSA_AI.exe bundle for PARSA Fire AI."""
 
 import importlib.util
 import shutil
@@ -76,15 +76,15 @@ def build_windows_exe() -> Path:
         "--hidden-import",
         "parsa_core.app",
         "--hidden-import",
-        "products.pack_vision_qa",
+        "parsa_core.copilot",
         "--hidden-import",
-        "products.pack_vision_qa.pack",
+        "parsa_core.copilot.engine",
         "--hidden-import",
-        "products.pack_vision_qa.annotator",
+        "products.pack_fire_smoke",
         "--hidden-import",
-        "products.pack_vision_qa.yolo_onnx",
+        "products.pack_fire_smoke.pack",
         "--hidden-import",
-        "products.pack_vision_qa.labels_fa",
+        "products.pack_fire_smoke.detector",
         "--hidden-import",
         "uvicorn.logging",
         "--hidden-import",
@@ -103,21 +103,19 @@ def build_windows_exe() -> Path:
     local_models = Path("models")
     if local_models.is_dir():
         shutil.copytree(local_models, exe_bundle_dir / "models", dirs_exist_ok=True)
-    else:
-        (exe_bundle_dir / "models" / "pack_vision_qa").mkdir(parents=True, exist_ok=True)
+    (exe_bundle_dir / "models" / "pack_fire_smoke").mkdir(parents=True, exist_ok=True)
 
     readme_text = (
-        "راهنمای سریع PARSA AI v1.0\n"
-        "===========================\n"
-        "۱. برای اجرا روی ویندوز، فقط روی فایل PARSA_AI.exe دابل‌کلیک کنید.\n"
-        "۲. برای استفاده روی گوشی (Android و iOS):\n"
-        "   - گوشی و کامپیوتر را به یک Wi-Fi متصل کنید.\n"
-        "   - بارکد QR داخل برنامه را با دوربین گوشی اسکن کنید.\n"
-        "   - گزینه Add to Home Screen / Install App را بزنید تا آیکون برنامه نصب شود.\n"
+        "راهنمای سریع PARSA Fire AI v1.0\n"
+        "==================================\n"
+        "۱. روی PARSA_AI.exe دابل‌کلیک کنید و دکمه «روشن کردن» را بزنید.\n"
+        "۲. برای پایش از روی گوشی (Android و iOS) بارکد QR را اسکن کنید.\n"
+        "۳. برای استفاده از مدل اختصاصی آموزش‌دیده، فایل fire_smoke_n.onnx را "
+        "در پوشه models\\pack_fire_smoke قرار دهید.\n"
     )
     (exe_bundle_dir / "راهنمای_استفاده.txt").write_text(readme_text, encoding="utf-8")
 
-    zip_base = release_root / "PARSA_AI_Windows_v1.0"
+    zip_base = release_root / "PARSA_Fire_AI_Windows_v1.0"
     archive = shutil.make_archive(
         str(zip_base),
         "zip",

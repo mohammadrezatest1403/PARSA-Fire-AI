@@ -1,30 +1,25 @@
-"""Central configuration for PARSA AI Core."""
+"""Runtime configuration for PARSA Fire AI."""
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables or defaults."""
+    """Application settings loaded from environment or defaults."""
 
-    app_name: str = "PARSA AI"
-    app_tagline: str = "هوش مصنوعی شخصی تو، روی دستگاه‌های خودت"
+    model_config = SettingsConfigDict(env_prefix="PARSA_", extra="ignore")
+
+    app_name: str = "PARSA Fire AI"
+    app_tagline: str = "سامانه هوشمند تشخیص زودهنگام آتش‌سوزی و دود"
     version: str = "1.0.0"
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8765
-    debug: bool = False
     models_dir: str = "models"
     packs_dir: str = "products"
     db_path: str = "parsa_ai.db"
     web_dist_dir: str = "clients/web_ui/dist"
-    admin_api_key: str = "parsa-dev-admin-key"
-    license_secret: str = "PARSA-AI-COMMERCIAL-SIGNING-KEY-2026"
     cors_origins: list[str] = ["*"]
-
-    model_config = SettingsConfigDict(
-        env_prefix="PARSA_",
-        env_file=".env",
-        extra="ignore",
-    )
+    admin_api_key: str = "parsa-dev-admin-key"
+    license_secret: str = "parsa-dev-license-secret-change-in-prod"
 
 
 settings = Settings()
