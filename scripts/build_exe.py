@@ -1,4 +1,4 @@
-"""Build a standalone Windows PARSA_AI.exe bundle for PARSA Fire AI."""
+﻿"""Build a standalone Windows PARSA_AI.exe bundle for PARSA Fire AI."""
 
 import importlib.util
 import shutil
@@ -51,6 +51,26 @@ def build_windows_exe() -> Path:
     if exe_bundle_dir.exists():
         shutil.rmtree(exe_bundle_dir, ignore_errors=True)
 
+    hidden_modules = [
+        "parsa_core",
+        "parsa_core.app",
+        "parsa_core.copilot",
+        "parsa_core.copilot.engine",
+        "products.pack_fire_smoke",
+        "products.pack_fire_smoke.pack",
+        "products.pack_fire_smoke.detector",
+        "products.pack_fire_smoke.physics",
+        "products.pack_fire_smoke.zones",
+        "products.pack_fire_smoke.blackbox",
+        "uvicorn.logging",
+        "uvicorn.loops.auto",
+        "uvicorn.protocols.http.auto",
+        "uvicorn.lifespan.on",
+    ]
+    hidden_flags: list[str] = []
+    for mod in hidden_modules:
+        hidden_flags.extend(["--hidden-import", mod])
+
     cmd = [
         sys.executable,
         "-m",
@@ -71,31 +91,7 @@ def build_windows_exe() -> Path:
         f"{dist_dir};web_dist",
         "--add-data",
         "products;products",
-        "--hidden-import",
-        "parsa_core",
-        "--hidden-import",
-        "parsa_core.app",
-        "--hidden-import",
-        "parsa_core.copilot",
-        "--hidden-import",
-        "parsa_core.copilot.engine",
-        "--hidden-import",
-        "products.pack_fire_smoke",
-        "--hidden-import",
-        "products.pack_fire_smoke.pack",
-        "--hidden-import",
-        "products.pack_fire_smoke.detector",
-        "products.pack_fire_smoke.physics",
-        "products.pack_fire_smoke.zones",
-        "products.pack_fire_smoke.blackbox",
-        "--hidden-import",
-        "uvicorn.logging",
-        "--hidden-import",
-        "uvicorn.loops.auto",
-        "--hidden-import",
-        "uvicorn.protocols.http.auto",
-        "--hidden-import",
-        "uvicorn.lifespan.on",
+        *hidden_flags,
         "desktop_launcher.py",
     ]
     subprocess.run(cmd, check=True)

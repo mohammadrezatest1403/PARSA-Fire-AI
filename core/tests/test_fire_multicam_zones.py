@@ -20,7 +20,7 @@ def _make_flame_image_bytes() -> bytes:
 
 
 def _make_flame_video_file(video_path: Path) -> None:
-    fourcc = cv2.VideoWriter_fourcc(*"MJPG")
+    fourcc = cv2.VideoWriter_fourcc(*"MJPG")  # type: ignore[attr-defined]
     writer = cv2.VideoWriter(str(video_path), fourcc, 5.0, (320, 240))
     for radius in (26, 36, 44):
         frame = np.full((240, 320, 3), (20, 20, 25), dtype=np.uint8)
