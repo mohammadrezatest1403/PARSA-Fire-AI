@@ -210,60 +210,7 @@ function Gauge({ label, unit, value }: { label: string; unit: string; value: num
       </svg>
       <span>{label}</span>
 
-      {showPwaHelp && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 90,
-            background: "rgba(2, 5, 12, 0.84)",
-            display: "grid",
-            placeItems: "center",
-            padding: 16
-          }}
-          onClick={() => setShowPwaHelp(false)}
-        >
-          <div
-            className="panel"
-            style={{ maxWidth: 460, width: "100%", background: "#091122" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2>??? PARSA Fire AI ??? ???? (PWA)</h2>
-            <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.8 }}>
-              ???? ??? ?????? ??? ???? ???? ???? (????? ? ???????) ????? ??? ?? ????? ????:
-            </p>
-            <div className="list" style={{ marginBottom: 14 }}>
-              <div className="row">
-                <div className="grow">
-                  <strong>??????? (?????? Chrome):</strong>
-                  <div className="sub">
-                    ???? ??????? ???? ??? ???? (?) ?? ????? ? ?????{" "}
-                    <b>Add to Home screen / ??? ??????</b> ?? ?????? ????.
-                  </div>
-                </div>
-              </div>
-              <div className="row">
-                <div className="grow">
-                  <strong>????? ? ???? (?????? Safari):</strong>
-                  <div className="sub">
-                    ???? <b>Share (???? ? ??? ?? ?? ????)</b> ?? ????? ? ?????{" "}
-                    <b>Add to Home Screen</b> ?? ?????? ????.
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="toolbar" style={{ justifyContent: "space-between" }}>
-              <span dir="ltr" style={{ fontSize: 11, color: "var(--accent2)" }}>
-                {window.location.origin}
-              </span>
-              <button type="button" className="btn primary" onClick={() => setShowPwaHelp(false)}>
-                ????? ???
-              </button>
-            </div>
           </div>
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -1018,7 +965,7 @@ export default function App() {
         </main>
       </div>
 
-      {showPwaHelp && (
+            {showPwaHelp && (
         <div
           style={{
             position: "fixed",
