@@ -245,7 +245,10 @@ class FireSmokePack(PackInterface):
             if not self._detector.is_model_available(spec.filename):
                 raise HTTPException(
                     status_code=404,
-                    detail=f"فایل مدل '{spec.filename}' در پوشه models/pack_fire_smoke نصب نشده است.",
+                    detail=(
+                        f"???? ??? '{spec.filename}' ?? ???? "
+                        "models/pack_fire_smoke ??? ???? ???."
+                    ),
                 )
             return spec
 
