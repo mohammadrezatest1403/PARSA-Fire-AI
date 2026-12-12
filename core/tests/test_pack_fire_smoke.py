@@ -1,0 +1,80 @@
+"""Tests for the specialized Fire & Smoke Detection pack (pack_fire_smoke)."""
+
+import cv2
+import numpy as np
+from fastapi.testclient import TestClient
+from parsa_core.app import create_app
+
+
+def _make_safe_room_png() -> bytes:
+    img = np.full((180, 240, 3), (180, 140, 110), dtype=np.uint8)
+    ok, encoded = cv2.imencode(".png", img)
+    assert ok
+    return encoded.tobytes()
+
+
+def _make_flame_scene_png() -> bytes:
+    img = np.full((220, 300, 3), (25, 25, 30), dtype=np.uint8)
+    cv2.circle(img, (150, 120), 42, (20, 145, 255), -1)
+    cv2.circle(img, (150, 125), 22, (40, 225, 255), -1)
+    ok, encoded = cv2.imencode(".png", img)
+    assert ok
+    return encoded.tobytes()
+
+
+def test_fire_smoke_pack_auto_discovered() -> None:
+    client = TestClient(create_app())
+    info = client.get("/api/v1/info").json()
+    assert "pack_fire_smoke" in info["loaded_packs"]
+
+    models = client.get("/api/v1/packs/pack_fire_smoke/models").json()
+    assert len(models) == 2
+    assert models[0]["model_id"] == "fire-smoke-n"
+
+
+def test_fire_detection_safe_and_critical_images() -> None:
+    client = TestClient(create_app())
+
+    safe_resp = client.post(
+        "/api/v1/packs/pack_fire_smoke/detect",
+        files={"image": ("safe.png", _make_safe_room_png(), "image/png")},
+    )
+    assert safe_resp.status_code == 200
+    safe_data = safe_resp.json()
+    assert safe_data["alert_level"] == "safe"
+    assert safe_data["alarm_triggered"] is False
+    assert safe_data["fire_count"] == 0
+
+    fire_resp = client.post(
+        "/api/v1/packs/pack_fire_smoke/detect",
+        files={"image": ("fire.png", _make_flame_scene_png(), "image/png")},
+    )
+    assert fire_resp.status_code == 200
+    fire_data = fire_resp.json()
+    assert fire_data["alert_level"] == "critical"
+    assert fire_data["alarm_triggered"] is True
+    assert fire_data["fire_count"] >= 1
+    assert "هشدار بحرانی" in fire_data["status_title_fa"]
+    assert fire_data["annotated_image_b64"].startswith("data:image/jpeg;base64,")
+
+
+def test_fire_live_stream_multi_frame_confirmation() -> None:
+    client = TestClient(create_app())
+    flame_bytes = _make_flame_scene_png()
+
+    f1 = client.post(
+        "/api/v1/packs/pack_fire_smoke/detect-stream-frame",
+        files={"image": ("f1.png", flame_bytes, "image/png")},
+        data={"confirm_frames": "2"},
+    ).json()
+    assert f1["fire_count"] >= 1
+    assert f1["alarm_triggered"] is False
+    assert f1["consecutive_alert_frames"] == 1
+
+    f2 = client.post(
+        "/api/v1/packs/pack_fire_smoke/detect-stream-frame",
+        files={"image": ("f2.png", flame_bytes, "image/png")},
+        data={"confirm_frames": "2"},
+    ).json()
+    assert f2["alarm_triggered"] is True
+    assert f2["consecutive_alert_frames"] == 2
