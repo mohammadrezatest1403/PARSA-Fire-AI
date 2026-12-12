@@ -1,4 +1,4 @@
-"""Hybrid YOLOv8/11 ONNX + built-in colorimetric detector for Fire & Smoke."""
+﻿"""Hybrid YOLOv8/11 ONNX + built-in colorimetric detector for Fire & Smoke."""
 
 import base64
 from dataclasses import dataclass
@@ -51,7 +51,7 @@ def _detect_builtin_flame_smoke(
     image_bgr: np.ndarray,
     conf_threshold: float = 0.35,
 ) -> list[FireDetectionResult]:
-    """Built-in fast flame/smoke detector so fire detection works out of the box."""
+    """Built-in fast flame & early-smoke detector so fire detection works out of the box."""
     h, w = image_bgr.shape[:2]
     if h == 0 or w == 0:
         return []
@@ -74,10 +74,12 @@ def _detect_builtin_flame_smoke(
 
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     flame_mask = np.asarray(
-        cv2.morphologyEx(flame_mask, cv2.MORPH_OPEN, kernel), dtype=np.uint8
+        cv2.morphologyEx(flame_mask, cv2.MORPH_OPEN, kernel),
+        dtype=np.uint8,
     )
     flame_mask = np.asarray(
-        cv2.morphologyEx(flame_mask, cv2.MORPH_DILATE, kernel), dtype=np.uint8
+        cv2.morphologyEx(flame_mask, cv2.MORPH_DILATE, kernel),
+        dtype=np.uint8,
     )
 
     contours, _ = cv2.findContours(flame_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -106,29 +108,34 @@ def _detect_builtin_flame_smoke(
             )
         )
 
-    if results:
-        smoke_mask: np.ndarray = ((sat <= 45) & (val >= 135) & (val <= 225)).astype(np.uint8) * 255
-        smoke_mask = np.asarray(
-            cv2.morphologyEx(smoke_mask, cv2.MORPH_OPEN, kernel), dtype=np.uint8
-        )
-        s_contours, _ = cv2.findContours(smoke_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for cnt in s_contours:
-            area = cv2.contourArea(cnt)
-            if area < min_area * 2.0:
-                continue
-            sx, sy, sbw, sbh = cv2.boundingRect(cnt)
-            conf = round(min(0.84, 0.48 + (area / float(w * h))), 3)
-            if conf >= conf_threshold:
-                results.append(
-                    FireDetectionResult(
-                        class_id=1,
-                        label_en="smoke",
-                        label_fa=translate_fire_label("smoke"),
-                        confidence=conf,
-                        bbox_xywh=[int(sx), int(sy), int(sbw), int(sbh)],
-                    )
+    # Detect low-saturation gray/white smoke plumes (both alongside flame and early smoldering)
+    smoke_mask: np.ndarray = ((sat <= 38) & (val >= 145) & (val <= 225)).astype(np.uint8) * 255
+    smoke_mask = np.asarray(
+        cv2.morphologyEx(smoke_mask, cv2.MORPH_OPEN, kernel),
+        dtype=np.uint8,
+    )
+    s_contours, _ = cv2.findContours(smoke_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    smoke_min_area = min_area * (2.0 if results else 3.2)
+    for cnt in s_contours:
+        area = cv2.contourArea(cnt)
+        if area < smoke_min_area:
+            continue
+        sx, sy, sbw, sbh = cv2.boundingRect(cnt)
+        # Exclude full-frame uniform gray walls (coverage > 65% of entire frame)
+        if (sbw * sbh) > (w * h * 0.65):
+            continue
+        conf = round(min(0.86, 0.50 + (area / float(w * h)) * 1.4), 3)
+        if conf >= conf_threshold:
+            results.append(
+                FireDetectionResult(
+                    class_id=1,
+                    label_en="smoke",
+                    label_fa=translate_fire_label("smoke"),
+                    confidence=conf,
+                    bbox_xywh=[int(sx), int(sy), int(sbw), int(sbh)],
                 )
-                break
+            )
+            break
 
     results.sort(key=lambda item: item.confidence, reverse=True)
     return results[:10]
@@ -179,8 +186,7 @@ class FireSmokeDetector:
         if preds.shape[0] < preds.shape[1]:
             preds = preds.T
 
-        num_cols = preds.shape[1]
-        if num_cols < 5:
+        if preds.shape[1] < 5:
             return []
 
         boxes_xywh: list[list[int]] = []

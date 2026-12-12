@@ -1,11 +1,12 @@
-﻿"""Specialized Fire & Smoke Detection capability pack with Multi-Cam & ROI Zones."""
+﻿"""Specialized Fire & Smoke Detection pack with Physics, Multi-Cam ROI, Blackbox & Lab Sim."""
 
 import time
 from pathlib import Path
 from typing import Annotated, Literal
 
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from parsa_core.config import settings
 from parsa_core.hardware import detect_hardware
 from parsa_core.model_manager import ModelSpec
@@ -13,6 +14,12 @@ from parsa_core.pack_api import Edition, EditionGateFn, PackInterface, TaskType
 from parsa_core.pipeline import decode_image_bytes
 from pydantic import BaseModel, Field
 
+from products.pack_fire_smoke.alerts import (
+    AlertDispatchConfig,
+    AlertDispatchLog,
+    SmartAlertDispatcher,
+)
+from products.pack_fire_smoke.blackbox import IncidentBlackboxManager, IncidentRecord
 from products.pack_fire_smoke.detector import (
     FireSmokeDetector,
     describe_fire_zone_fa,
@@ -23,6 +30,7 @@ from products.pack_fire_smoke.physics import (
     FireStage,
     enhance_low_light_bgr,
 )
+from products.pack_fire_smoke.simulator import LabScenario, generate_lab_frame_bgr
 from products.pack_fire_smoke.zones import (
     DEFAULT_CAMERA_ID,
     CameraChannel,
@@ -61,7 +69,7 @@ class FireDetectionInput(BaseModel):
 
 
 class FireDetectionOutput(BaseModel):
-    """Structured Persian Fire & Smoke response with Multi-Cam, ROI & Physics telemetry."""
+    """Structured Persian Fire & Smoke response with Physics, ROI, Blackbox & Spatial Alerts."""
 
     pack_id: str
     camera_id: str = DEFAULT_CAMERA_ID
@@ -69,6 +77,8 @@ class FireDetectionOutput(BaseModel):
     location_fa: str = "محوطه مرکزی"
     alert_level: Literal["safe", "warning", "critical"]
     alarm_triggered: bool
+    latest_incident_id: str | None = None
+    spatial_announcement_fa: str = ""
     consecutive_alert_frames: int = 1
     fire_count: int
     smoke_count: int
@@ -159,7 +169,7 @@ class FireSmokePack(PackInterface):
 
     pack_id = "pack_fire_smoke"
     name = "سامانه تشخیص هوشمند آتش‌سوزی و دود"
-    version = "1.2.0"
+    version = "1.4.0"
     task_type = TaskType.QA
     supported_editions = [Edition.FREE, Edition.PRO]
     input_schema = FireDetectionInput
@@ -195,8 +205,17 @@ class FireSmokePack(PackInterface):
         self._zones = ZoneAndCameraManager(
             storage_path=pack_models_dir / "cameras_config.json",
         )
+        incidents_db = Path(settings.db_path).with_name("fire_incidents.db")
+        self._blackbox = IncidentBlackboxManager(
+            db_path=incidents_db,
+            artifacts_dir=pack_models_dir / "blackbox",
+        )
+        self._alerts = SmartAlertDispatcher(
+            config_path=pack_models_dir / "alerts_config.json",
+        )
         self._physics_by_cam: dict[str, FirePhysicsAnalyzer] = {}
         self._hits_by_cam: dict[str, int] = {}
+        self._sim_step: int = 0
         self._spec_map: dict[str, ModelSpec] = {
             spec.model_id: spec for spec in self.model_requirements
         }
@@ -313,6 +332,38 @@ class FireSmokePack(PackInterface):
         if ignored_hits > 0:
             summary = f"{summary} • {ignored_hits} مورد در ناحیه مجاز نادیده گرفته شد"
 
+        self._blackbox.push_frame(camera_id, proc_bgr)
+
+        latest_inc_id: str | None = None
+        spatial_voice = ""
+        if alarm_triggered:
+            with_zones = draw_zones_on_bgr(proc_bgr, cam.zones)
+            max_conf = max((d.confidence for d in items), default=0.0)
+            recorded = self._blackbox.record_if_triggered(
+                camera_id=cam.camera_id,
+                camera_name_fa=cam.name_fa,
+                location_fa=cam.location_fa,
+                alert_level=alert_level,
+                fire_stage=telemetry.fire_stage,
+                fire_count=fire_cnt,
+                smoke_count=smoke_cnt,
+                max_confidence=max_conf,
+                growth_rate=telemetry.growth_rate_pct_per_sec,
+                critical_zones=crit_zones,
+                status_title_fa=title_fa,
+                advice_fa=advice_fa,
+                annotated_bgr=with_zones,
+            )
+            if recorded is not None:
+                latest_inc_id = recorded.incident_id
+            spatial_voice = self._alerts.dispatch_if_needed(
+                alert_level=alert_level,
+                camera_name_fa=cam.name_fa,
+                location_fa=cam.location_fa,
+                status_title_fa=title_fa,
+                incident_id=latest_inc_id,
+            )
+
         annotated_b64: str | None = None
         if include_annotated:
             with_zones = draw_zones_on_bgr(proc_bgr, cam.zones)
@@ -327,6 +378,8 @@ class FireSmokePack(PackInterface):
             location_fa=cam.location_fa,
             alert_level=alert_level,
             alarm_triggered=alarm_triggered,
+            latest_incident_id=latest_inc_id,
+            spatial_announcement_fa=spatial_voice,
             consecutive_alert_frames=streak,
             fire_count=fire_cnt,
             smoke_count=smoke_cnt,
@@ -366,6 +419,42 @@ class FireSmokePack(PackInterface):
                 for spec in self.model_requirements
             ]
 
+        @router.get("/alerts/config", response_model=AlertDispatchConfig)
+        async def get_alerts_config() -> AlertDispatchConfig:
+            return self._alerts.get_config()
+
+        @router.put("/alerts/config", response_model=AlertDispatchConfig)
+        async def update_alerts_config(cfg: AlertDispatchConfig) -> AlertDispatchConfig:
+            return self._alerts.update_config(cfg)
+
+        @router.get("/alerts/logs", response_model=list[AlertDispatchLog])
+        async def get_alerts_logs() -> list[AlertDispatchLog]:
+            return self._alerts.list_logs()
+
+        @router.post("/alerts/test", response_model=AlertDispatchLog)
+        async def trigger_test_alert() -> AlertDispatchLog:
+            return self._alerts.send_test_signal()
+
+        @router.post("/simulate/{scenario}", response_model=FireDetectionOutput)
+        async def simulate_fire_lab_scenario(
+            scenario: LabScenario,
+            camera_id: Annotated[str, Form()] = DEFAULT_CAMERA_ID,
+            is_stream: Annotated[bool, Form()] = False,
+        ) -> FireDetectionOutput:
+            """Run a high-realism synthetic laboratory fire/smoke/trap test scenario."""
+            self._sim_step += 1
+            frame_bgr = generate_lab_frame_bgr(scenario, step=self._sim_step)
+            return self._process_bgr_frame(
+                img_bgr=frame_bgr,
+                camera_id=camera_id,
+                model_id="auto",
+                conf_threshold=0.35,
+                include_annotated=True,
+                free_vs_pro_gate=free_vs_pro_gate,
+                required_frames=1,
+                is_stream=is_stream,
+            )
+
         @router.get("/cameras", response_model=list[CameraChannel])
         async def list_cameras() -> list[CameraChannel]:
             return self._zones.list_cameras()
@@ -391,6 +480,58 @@ class FireSmokePack(PackInterface):
             zones: list[RoiZone],
         ) -> CameraChannel:
             return self._zones.set_camera_zones(camera_id, zones)
+
+        @router.get("/incidents", response_model=list[IncidentRecord])
+        async def list_blackbox_incidents(limit: int = 50) -> list[IncidentRecord]:
+            return self._blackbox.list_incidents(limit=limit)
+
+        @router.post("/incidents/{incident_id}/ack")
+        async def acknowledge_blackbox_incident(incident_id: str) -> dict[str, str]:
+            if not self._blackbox.acknowledge_incident(incident_id):
+                raise HTTPException(status_code=404, detail="حادثه موردنظر یافت نشد.")
+            return {"status": "acknowledged", "incident_id": incident_id}
+
+        @router.delete("/incidents/{incident_id}")
+        async def delete_blackbox_incident(incident_id: str) -> dict[str, str]:
+            if not self._blackbox.delete_incident(incident_id):
+                raise HTTPException(status_code=404, detail="حادثه موردنظر یافت نشد.")
+            return {"status": "deleted", "incident_id": incident_id}
+
+        @router.get("/incidents/{incident_id}/snapshot")
+        async def get_incident_snapshot(incident_id: str) -> FileResponse:
+            path = self._blackbox.get_artifact_path(incident_id, "snapshot")
+            if path is None:
+                raise HTTPException(status_code=404, detail="تصویر مستند حادثه یافت نشد.")
+            return FileResponse(path=str(path), media_type="image/jpeg", filename=path.name)
+
+        @router.get("/incidents/{incident_id}/clip")
+        async def get_incident_clip(incident_id: str) -> FileResponse:
+            path = self._blackbox.get_artifact_path(incident_id, "clip")
+            if path is None:
+                raise HTTPException(status_code=404, detail="ویدیوی جعبه‌سیاه حادثه یافت نشد.")
+            return FileResponse(
+                path=str(path),
+                media_type="video/x-msvideo",
+                filename=path.name,
+            )
+
+        @router.get("/reports/excel-csv")
+        async def download_excel_csv_report() -> Response:
+            csv_bytes = self._blackbox.export_csv_bytes()
+            return Response(
+                content=csv_bytes,
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": 'attachment; filename="parsa-fire-incidents.csv"',
+                },
+            )
+
+        @router.get("/reports/official-html", response_class=HTMLResponse)
+        async def view_official_printable_report(
+            incident_id: Annotated[str | None, Query()] = None,
+        ) -> HTMLResponse:
+            html_doc = self._blackbox.render_official_html_report(incident_id=incident_id)
+            return HTMLResponse(content=html_doc)
 
         @router.post("/cameras/{camera_id}/poll", response_model=FireDetectionOutput)
         async def poll_registered_camera(
@@ -456,7 +597,7 @@ class FireSmokePack(PackInterface):
             conf_threshold: Annotated[float, Form()] = 0.35,
             confirm_frames: Annotated[int, Form()] = 2,
         ) -> FireDetectionOutput:
-            """Stateful live camera endpoint with per-camera physics & ROI zone filtering."""
+            """Stateful live camera endpoint with physics, ROI zones & blackbox recording."""
             raw_bytes = await image.read()
             try:
                 img_bgr = decode_image_bytes(raw_bytes)

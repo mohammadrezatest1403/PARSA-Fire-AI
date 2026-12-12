@@ -402,3 +402,29 @@ export async function synthesizeSpeechUrl(text: string): Promise<string> {
   const blob = await res.blob();
   return URL.createObjectURL(blob);
 }
+
+export interface AlertDispatchConfig {
+  webhook_url: string;
+  telegram_bot_token: string;
+  telegram_chat_id: string;
+  iot_relay_url: string;
+  enable_spatial_voice: boolean;
+  min_alert_level: "warning" | "critical";
+}
+
+export async function runLabSimulation(
+  scenario: "night_fire" | "early_smoke" | "false_alarm_lamp" | "safe_room"
+): Promise<FireDetectionResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/packs/pack_fire_smoke/simulate/${encodeURIComponent(scenario)}`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error("??? ?? ????? ??????? ??????????");
+  return res.json();
+}
+
+export async function triggerAlertTestPulse(): Promise<void> {
+  await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/alerts/test`, {
+    method: "POST"
+  });
+}

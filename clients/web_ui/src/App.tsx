@@ -31,6 +31,8 @@ import {
   pollRtspCamera,
   removeCameraById,
   resetFireMonitor,
+  runLabSimulation,
+  triggerAlertTestPulse,
   RoiZone,
   saveCamera,
   saveCameraZones,

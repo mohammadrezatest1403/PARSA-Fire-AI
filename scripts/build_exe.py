@@ -62,6 +62,8 @@ def build_windows_exe() -> Path:
         "products.pack_fire_smoke.physics",
         "products.pack_fire_smoke.zones",
         "products.pack_fire_smoke.blackbox",
+        "products.pack_fire_smoke.simulator",
+        "products.pack_fire_smoke.alerts",
         "uvicorn.logging",
         "uvicorn.loops.auto",
         "uvicorn.protocols.http.auto",
