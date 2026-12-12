@@ -1,4 +1,4 @@
-"""Tests for offline license signing, verification, and Pro activation."""
+﻿"""Tests for offline license signing, verification, and Pro activation."""
 
 from pathlib import Path
 
@@ -13,10 +13,8 @@ def test_license_key_sign_and_verify() -> None:
     secret = "test-fire-secret"
     key = generate_license_key(pack_id="pack_fire_smoke", secret=secret)
     assert key.startswith("PARSA-FIRE-PRO-")
-    payload = verify_license_key(license_key=key, secret=secret)
-    edition_val = getattr(payload.edition, "value", payload.edition)
-    assert payload.pack_id == "pack_fire_smoke"
-    assert str(edition_val).lower() == "pro"
+    verified_pack_id = verify_license_key(license_key=key, secret=secret)
+    assert verified_pack_id == "pack_fire_smoke"
 
 
 def test_customer_license_activation_unlocks_fire_pro(tmp_path: Path) -> None:
