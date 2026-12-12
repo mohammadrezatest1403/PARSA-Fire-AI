@@ -966,6 +966,21 @@ export default function App() {
             }
           }}
         >
+          ??? ?? ?????? (PWA)
+        </button>
+        <button
+          type="button"
+          className="btn sm primary"
+          onClick={async () => {
+            if (installPrompt) {
+              installPrompt.prompt();
+              await installPrompt.userChoice.catch(() => {});
+              setInstallPrompt(null);
+            } else {
+              setShowPwaHelp(true);
+            }
+          }}
+        >
           ??? ???????? ?????? (PWA)
         </button>
         <button
