@@ -49,6 +49,10 @@ class PackLoader:
                 self.model_manager.register(spec)
 
     def discover_packs(self) -> list[PackInterface]:
+        base_dir = getattr(self, "products_dir", None) or getattr(self, "_products_dir", Path("products"))
+        repo_root = str(Path(base_dir).resolve().parent)
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
         """Scan packs_dir for subdirectories containing pack.py with create_pack()."""
         discovered: list[PackInterface] = []
         if not self.packs_dir.is_dir():
