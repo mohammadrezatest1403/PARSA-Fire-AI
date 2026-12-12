@@ -223,7 +223,7 @@ def audit_runtime_subsystems(rep: AuditReport) -> None:
             json={"text": "هشدار آتش‌سوزی در انبار مرکزی", "lang": "fa", "rate": 1.0},
         )
         rep.check(
-            chat.status_code == 200 and tts.status_code == 200 and len(tts.content) > 500,
+            chat.status_code == 200 and tts.status_code == 200 and tts.content.startswith(b"RIFF"),
             "Fire Safety Copilot & Offline Persian TTS Engine",
             f"audio={len(tts.content)} bytes",
         )
