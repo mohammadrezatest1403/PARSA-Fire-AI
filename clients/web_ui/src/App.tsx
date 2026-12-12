@@ -965,7 +965,7 @@ export default function App() {
         </main>
       </div>
 
-            {showPwaHelp && (
+                  {showPwaHelp && (
         <div
           style={{
             position: "fixed",
