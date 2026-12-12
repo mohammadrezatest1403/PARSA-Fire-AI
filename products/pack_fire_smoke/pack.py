@@ -1,17 +1,18 @@
-﻿"""Specialized Fire & Smoke Detection capability pack with Spatio-Temporal Physics."""
+﻿"""Specialized Fire & Smoke Detection capability pack with Multi-Cam & ROI Zones."""
 
 import time
 from pathlib import Path
 from typing import Annotated, Literal
 
+import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, Field
-
 from parsa_core.config import settings
 from parsa_core.hardware import detect_hardware
 from parsa_core.model_manager import ModelSpec
 from parsa_core.pack_api import Edition, EditionGateFn, PackInterface, TaskType
 from parsa_core.pipeline import decode_image_bytes
+from pydantic import BaseModel, Field
+
 from products.pack_fire_smoke.detector import (
     FireSmokeDetector,
     describe_fire_zone_fa,
@@ -21,6 +22,14 @@ from products.pack_fire_smoke.physics import (
     FirePhysicsAnalyzer,
     FireStage,
     enhance_low_light_bgr,
+)
+from products.pack_fire_smoke.zones import (
+    DEFAULT_CAMERA_ID,
+    CameraChannel,
+    RoiZone,
+    ZoneAndCameraManager,
+    draw_zones_on_bgr,
+    grab_camera_frame_bgr,
 )
 
 
@@ -52,14 +61,19 @@ class FireDetectionInput(BaseModel):
 
 
 class FireDetectionOutput(BaseModel):
-    """Structured Persian Fire & Smoke Detection response with physics telemetry."""
+    """Structured Persian Fire & Smoke response with Multi-Cam, ROI & Physics telemetry."""
 
     pack_id: str
+    camera_id: str = DEFAULT_CAMERA_ID
+    camera_name_fa: str = "دوربین اصلی"
+    location_fa: str = "محوطه مرکزی"
     alert_level: Literal["safe", "warning", "critical"]
     alarm_triggered: bool
     consecutive_alert_frames: int = 1
     fire_count: int
     smoke_count: int
+    ignored_zone_hits: int = 0
+    critical_zones_triggered: list[str] = Field(default_factory=list)
     fire_stage: FireStage = "none"
     flicker_score: float = 0.0
     upward_drift_score: float = 0.0
@@ -84,29 +98,34 @@ def _evaluate_fire_status(
     required_frames: int = 1,
     fire_stage: FireStage = "none",
     growth_rate: float = 0.0,
+    camera_label: str = "دوربین اصلی",
+    critical_zones: list[str] | None = None,
 ) -> tuple[Literal["safe", "warning", "critical"], bool, int, int, str, str]:
     fire_items = [d for d in detections if d.label_en.lower() in {"fire", "flame"}]
     smoke_items = [d for d in detections if d.label_en.lower() == "smoke"]
     fire_count = len(fire_items)
     smoke_count = len(smoke_items)
+    crit_note = (
+        f" [ناحیه فوق‌حساس: {'، '.join(critical_zones)}]"
+        if critical_zones
+        else ""
+    )
 
     if fire_count > 0:
         zones = "، ".join(dict.fromkeys(d.zone_fa for d in fire_items))
         max_conf = int(max(d.confidence for d in fire_items) * 100)
         confirmed = consecutive_frames >= required_frames
         if fire_stage == "flashover_risk" and confirmed:
-            title = "هشدار فوق‌بحرانی: حریق در حال گسترش سریع!"
+            title = f"هشدار فوق‌بحرانی در {camera_label}: حریق در حال گسترش!"
         elif confirmed:
-            title = "هشدار بحرانی: آتش‌سوزی شناسایی شد!"
+            title = f"هشدار بحرانی در {camera_label}: آتش‌سوزی شناسایی شد!"
         else:
             title = f"در حال تأیید فیزیکی شعله ({consecutive_frames}/{required_frames})..."
 
-        growth_note = (
-            f" (نرخ رشد {growth_rate}% در ثانیه)" if growth_rate > 5.0 else ""
-        )
+        growth_note = f" (نرخ رشد {growth_rate}% در ثانیه)" if growth_rate > 5.0 else ""
         advice = (
-            f"هشدار! {fire_count} کانون شعله آتش در {zones} با اطمینان {max_conf}%{growth_note} "
-            "شناسایی شد. فوراً محل را بررسی و ایمن‌سازی کنید."
+            f"هشدار! {fire_count} کانون شعله در {camera_label} ({zones}) با اطمینان "
+            f"{max_conf}%{growth_note}{crit_note} شناسایی شد. فوراً محل را ایمن‌سازی کنید."
         )
         return "critical", confirmed, fire_count, smoke_count, title, advice
 
@@ -115,13 +134,13 @@ def _evaluate_fire_status(
         max_conf = int(max(d.confidence for d in smoke_items) * 100)
         confirmed = consecutive_frames >= required_frames
         title = (
-            "هشدار اولیه: دود در محیط مشاهده شد!"
+            f"هشدار اولیه در {camera_label}: دود مشاهده شد!"
             if confirmed
             else f"در حال تأیید حرکت دود ({consecutive_frames}/{required_frames})..."
         )
         advice = (
-            f"توجه! {smoke_count} توده دود در {zones} با اطمینان {max_conf}% مشاهده شد. "
-            "احتمال شروع حریق وجود دارد."
+            f"توجه! {smoke_count} توده دود در {camera_label} ({zones}) با اطمینان "
+            f"{max_conf}%{crit_note} مشاهده شد. احتمال شروع حریق وجود دارد."
         )
         return "warning", confirmed, 0, smoke_count, title, advice
 
@@ -130,8 +149,8 @@ def _evaluate_fire_status(
         False,
         0,
         0,
-        "وضعیت ایمن: آتش یا دودی مشاهده نشد",
-        "محیط در این تصویر عادی و ایمن است و هیچ نشانه شعله یا دودی ثبت نشد.",
+        f"وضعیت ایمن ({camera_label}): آتش یا دودی مشاهده نشد",
+        f"محیط تحت پوشش {camera_label} عادی و ایمن است و هیچ نشانه شعله یا دودی ثبت نشد.",
     )
 
 
@@ -140,7 +159,7 @@ class FireSmokePack(PackInterface):
 
     pack_id = "pack_fire_smoke"
     name = "سامانه تشخیص هوشمند آتش‌سوزی و دود"
-    version = "1.1.0"
+    version = "1.2.0"
     task_type = TaskType.QA
     supported_editions = [Edition.FREE, Edition.PRO]
     input_schema = FireDetectionInput
@@ -173,11 +192,19 @@ class FireSmokePack(PackInterface):
             models_dir=pack_models_dir,
             prefer_gpu=prefer_gpu,
         )
-        self._physics = FirePhysicsAnalyzer(history_size=8)
+        self._zones = ZoneAndCameraManager(
+            storage_path=pack_models_dir / "cameras_config.json",
+        )
+        self._physics_by_cam: dict[str, FirePhysicsAnalyzer] = {}
+        self._hits_by_cam: dict[str, int] = {}
         self._spec_map: dict[str, ModelSpec] = {
             spec.model_id: spec for spec in self.model_requirements
         }
-        self._consecutive_hits: int = 0
+
+    def _get_physics(self, camera_id: str) -> FirePhysicsAnalyzer:
+        if camera_id not in self._physics_by_cam:
+            self._physics_by_cam[camera_id] = FirePhysicsAnalyzer(history_size=8)
+        return self._physics_by_cam[camera_id]
 
     def _resolve_model(
         self,
@@ -212,9 +239,10 @@ class FireSmokePack(PackInterface):
                 return spec
         return None
 
-    def _run_detection(
+    def _process_bgr_frame(
         self,
-        raw_bytes: bytes,
+        img_bgr: np.ndarray,
+        camera_id: str,
         model_id: str,
         conf_threshold: float,
         include_annotated: bool,
@@ -223,12 +251,8 @@ class FireSmokePack(PackInterface):
         is_stream: bool,
     ) -> FireDetectionOutput:
         start = time.perf_counter()
-        try:
-            img_bgr = decode_image_bytes(raw_bytes)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
         selected_spec = self._resolve_model(model_id, free_vs_pro_gate)
+        cam = self._zones.get_camera(camera_id)
         height, width = img_bgr.shape[:2]
 
         proc_bgr, low_light_boosted = enhance_low_light_bgr(img_bgr)
@@ -239,9 +263,17 @@ class FireSmokePack(PackInterface):
             conf_threshold=conf_threshold,
         )
 
-        filtered_hits, telemetry = self._physics.evaluate(
-            image_bgr=proc_bgr,
+        zone_hits, ignored_hits, crit_zones = self._zones.filter_detections_by_zones(
+            camera_id=camera_id,
             detections=raw_hits,
+            img_w=width,
+            img_h=height,
+        )
+
+        physics = self._get_physics(camera_id)
+        filtered_hits, telemetry = physics.evaluate(
+            image_bgr=proc_bgr,
+            detections=zone_hits,
             low_light_enhanced=low_light_boosted,
             is_stream=is_stream,
         )
@@ -258,14 +290,13 @@ class FireSmokePack(PackInterface):
         ]
 
         if required_frames > 1:
-            if items:
-                self._consecutive_hits += 1
-            else:
-                self._consecutive_hits = 0
-            streak = self._consecutive_hits
+            prev_streak = self._hits_by_cam.get(camera_id, 0)
+            streak = (prev_streak + 1) if items else 0
+            self._hits_by_cam[camera_id] = streak
         else:
             streak = 1 if items else 0
 
+        cam_label = f"{cam.name_fa} ({cam.location_fa})"
         alert_level, alarm_triggered, fire_cnt, smoke_cnt, title_fa, advice_fa = (
             _evaluate_fire_status(
                 detections=items,
@@ -273,30 +304,41 @@ class FireSmokePack(PackInterface):
                 required_frames=required_frames,
                 fire_stage=telemetry.fire_stage,
                 growth_rate=telemetry.growth_rate_pct_per_sec,
+                camera_label=cam_label,
+                critical_zones=crit_zones,
             )
         )
 
-        annotated_b64 = (
-            render_fire_alert_image_b64(proc_bgr, filtered_hits, alert_level)
-            if include_annotated
-            else None
-        )
+        summary = telemetry.physics_summary_fa
+        if ignored_hits > 0:
+            summary = f"{summary} • {ignored_hits} مورد در ناحیه مجاز نادیده گرفته شد"
+
+        annotated_b64: str | None = None
+        if include_annotated:
+            with_zones = draw_zones_on_bgr(proc_bgr, cam.zones)
+            annotated_b64 = render_fire_alert_image_b64(with_zones, filtered_hits, alert_level)
+
         elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
 
         return FireDetectionOutput(
             pack_id=self.pack_id,
+            camera_id=cam.camera_id,
+            camera_name_fa=cam.name_fa,
+            location_fa=cam.location_fa,
             alert_level=alert_level,
             alarm_triggered=alarm_triggered,
             consecutive_alert_frames=streak,
             fire_count=fire_cnt,
             smoke_count=smoke_cnt,
+            ignored_zone_hits=ignored_hits,
+            critical_zones_triggered=crit_zones,
             fire_stage=telemetry.fire_stage,
             flicker_score=telemetry.flicker_score,
             upward_drift_score=telemetry.upward_drift_score,
             growth_rate_pct_per_sec=telemetry.growth_rate_pct_per_sec,
             low_light_enhanced=telemetry.low_light_enhanced,
             false_alarm_filtered_count=telemetry.false_alarm_filtered_count,
-            physics_summary_fa=telemetry.physics_summary_fa,
+            physics_summary_fa=summary,
             status_title_fa=title_fa,
             advice_fa=advice_fa,
             image_width=width,
@@ -324,16 +366,80 @@ class FireSmokePack(PackInterface):
                 for spec in self.model_requirements
             ]
 
+        @router.get("/cameras", response_model=list[CameraChannel])
+        async def list_cameras() -> list[CameraChannel]:
+            return self._zones.list_cameras()
+
+        @router.post("/cameras", response_model=CameraChannel)
+        async def register_or_update_camera(camera: CameraChannel) -> CameraChannel:
+            return self._zones.upsert_camera(camera)
+
+        @router.delete("/cameras/{camera_id}")
+        async def remove_camera(camera_id: str) -> dict[str, str]:
+            if not self._zones.delete_camera(camera_id):
+                raise HTTPException(
+                    status_code=400,
+                    detail="دوربین اصلی قابل حذف نیست یا دوربین موردنظر یافت نشد.",
+                )
+            self._physics_by_cam.pop(camera_id, None)
+            self._hits_by_cam.pop(camera_id, None)
+            return {"status": "deleted", "camera_id": camera_id}
+
+        @router.put("/cameras/{camera_id}/zones", response_model=CameraChannel)
+        async def update_camera_zones(
+            camera_id: str,
+            zones: list[RoiZone],
+        ) -> CameraChannel:
+            return self._zones.set_camera_zones(camera_id, zones)
+
+        @router.post("/cameras/{camera_id}/poll", response_model=FireDetectionOutput)
+        async def poll_registered_camera(
+            camera_id: str,
+            model_id: Annotated[str, Form()] = "auto",
+            conf_threshold: Annotated[float, Form()] = 0.35,
+            confirm_frames: Annotated[int, Form()] = 2,
+            include_annotated: Annotated[bool, Form()] = True,
+        ) -> FireDetectionOutput:
+            """Capture a frame directly from a registered RTSP/IP/local camera and analyze it."""
+            cam = self._zones.get_camera(camera_id)
+            if not cam.stream_url.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"برای دوربین '{cam.name_fa}' آدرس RTSP یا HTTP ثبت نشده است.",
+                )
+            try:
+                frame_bgr = grab_camera_frame_bgr(cam.stream_url)
+            except ValueError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+            return self._process_bgr_frame(
+                img_bgr=frame_bgr,
+                camera_id=camera_id,
+                model_id=model_id,
+                conf_threshold=conf_threshold,
+                include_annotated=include_annotated,
+                free_vs_pro_gate=free_vs_pro_gate,
+                required_frames=max(1, min(10, confirm_frames)),
+                is_stream=True,
+            )
+
         @router.post("/detect", response_model=FireDetectionOutput)
         async def detect_fire_in_image(
             image: Annotated[UploadFile, File()],
+            camera_id: Annotated[str, Form()] = DEFAULT_CAMERA_ID,
             model_id: Annotated[str, Form()] = "auto",
             conf_threshold: Annotated[float, Form()] = 0.35,
             include_annotated: Annotated[bool, Form()] = True,
         ) -> FireDetectionOutput:
             raw_bytes = await image.read()
-            return self._run_detection(
-                raw_bytes=raw_bytes,
+            try:
+                img_bgr = decode_image_bytes(raw_bytes)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+            return self._process_bgr_frame(
+                img_bgr=img_bgr,
+                camera_id=camera_id,
                 model_id=model_id,
                 conf_threshold=conf_threshold,
                 include_annotated=include_annotated,
@@ -345,14 +451,21 @@ class FireSmokePack(PackInterface):
         @router.post("/detect-stream-frame", response_model=FireDetectionOutput)
         async def detect_fire_in_live_frame(
             image: Annotated[UploadFile, File()],
+            camera_id: Annotated[str, Form()] = DEFAULT_CAMERA_ID,
             model_id: Annotated[str, Form()] = "auto",
             conf_threshold: Annotated[float, Form()] = 0.35,
             confirm_frames: Annotated[int, Form()] = 2,
         ) -> FireDetectionOutput:
-            """Stateful live camera endpoint with temporal physics & false-alarm filtering."""
+            """Stateful live camera endpoint with per-camera physics & ROI zone filtering."""
             raw_bytes = await image.read()
-            return self._run_detection(
-                raw_bytes=raw_bytes,
+            try:
+                img_bgr = decode_image_bytes(raw_bytes)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+            return self._process_bgr_frame(
+                img_bgr=img_bgr,
+                camera_id=camera_id,
                 model_id=model_id,
                 conf_threshold=conf_threshold,
                 include_annotated=False,
@@ -362,10 +475,13 @@ class FireSmokePack(PackInterface):
             )
 
         @router.post("/reset-monitor")
-        async def reset_live_monitor() -> dict[str, str]:
-            self._consecutive_hits = 0
-            self._physics.reset()
-            return {"status": "reset"}
+        async def reset_live_monitor(
+            camera_id: Annotated[str, Form()] = DEFAULT_CAMERA_ID,
+        ) -> dict[str, str]:
+            self._hits_by_cam[camera_id] = 0
+            if camera_id in self._physics_by_cam:
+                self._physics_by_cam[camera_id].reset()
+            return {"status": "reset", "camera_id": camera_id}
 
         return router
 

@@ -3,7 +3,6 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-
 from parsa_core.app import create_app
 from parsa_core.config import Settings
 from parsa_core.edition_manager import generate_license_key, verify_license_key

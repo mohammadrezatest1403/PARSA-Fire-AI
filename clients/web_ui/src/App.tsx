@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import {
   activateLicenseKey,
+  CameraChannel,
   ChatTurn,
   detectFireImage,
   detectFireLiveFrame,
+  fetchCameras,
   fetchEditions,
   fetchFireModels,
   fetchHardware,
@@ -18,7 +20,12 @@ import {
   PackEditionStatus,
   PackMetadata,
   PlatformInfo,
+  pollRtspCamera,
+  removeCameraById,
   resetFireMonitor,
+  RoiZone,
+  saveCamera,
+  saveCameraZones,
   sendCopilotMessage,
   synthesizeSpeechUrl,
   VisualSceneContext
@@ -27,7 +34,9 @@ import { generateQrDataUrl } from "./qrcode";
 
 function playFireSirenPulse() {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -47,7 +56,7 @@ function playFireSirenPulse() {
       void ctx.close().catch(() => {});
     };
   } catch {
-    // Ignore audio autoplay block if user hasn't interacted yet
+    // Ignore autoplay restrictions
   }
 }
 
@@ -61,12 +70,27 @@ export default function App() {
   const [selectedModelId, setSelectedModelId] = useState<string>("auto");
   const [sensitivity, setSensitivity] = useState<number>(0.35);
 
+  // Multi-Cam & ROI states
+  const [cameras, setCameras] = useState<CameraChannel[]>([]);
+  const [activeCameraId, setActiveCameraId] = useState<string>("cam-main");
+  const [newCamName, setNewCamName] = useState("");
+  const [newCamLocation, setNewCamLocation] = useState("");
+  const [newCamUrl, setNewCamUrl] = useState("");
+  const [matrixPolling, setMatrixPolling] = useState(false);
+  const [matrixResults, setMatrixResults] = useState<Record<string, FireDetectionResponse>>({});
+
+  // ROI Zone drawing states
+  const [zoneDrawType, setZoneDrawType] = useState<"ignore" | "critical">("ignore");
+  const [zoneDrawName, setZoneDrawName] = useState("");
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
+  const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
+
   const [licenseInput, setLicenseInput] = useState("");
   const [licenseSuccess, setLicenseSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Monitor Mode: "live" or "photo"
-  const [monitorMode, setMonitorMode] = useState<"live" | "photo">("live");
+  // Monitor Mode: "live" | "matrix" | "photo"
+  const [monitorMode, setMonitorMode] = useState<"live" | "matrix" | "photo">("live");
   const [sirenEnabled, setSirenEnabled] = useState<boolean>(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -89,7 +113,7 @@ export default function App() {
     {
       role: "assistant",
       content:
-        "سلام! من دستیار تخصصی ایمنی حریق PARSA Fire AI هستم. دوربین زنده را روشن کنید یا یک تصویر بررسی کنید تا وضعیت شعله، دود، نوع خاموش‌کننده مناسب و اقدامات ایمنی را اعلام کنم."
+        "سلام! من دستیار تخصصی ایمنی حریق PARSA Fire AI هستم. دوربین زنده یا ماتریس چنددوربینه را روشن کنید تا وضعیت شعله، دود، نواحی حساس و راهکار اطفای حریق را اعلام کنم."
     }
   ]);
   const [chatInput, setChatInput] = useState("");
@@ -106,22 +130,38 @@ export default function App() {
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
+  const activeCamera =
+    cameras.find((c) => c.camera_id === activeCameraId) ?? {
+      camera_id: "cam-main",
+      name_fa: "دوربین اصلی",
+      location_fa: "محوطه مرکزی",
+      source_type: "browser_cam" as const,
+      stream_url: "",
+      enabled: true,
+      zones: []
+    };
+
   async function loadDashboard() {
     try {
       setError(null);
-      const [infoData, hwData, netData, packsData, editionsData, modelsData] = await Promise.all([
-        fetchInfo(),
-        fetchHardware(),
-        fetchNetworkInfo().catch(() => null),
-        fetchPacks(),
-        fetchEditions(),
-        fetchFireModels().catch(() => [])
-      ]);
+      const [infoData, hwData, netData, packsData, editionsData, modelsData, camsData] =
+        await Promise.all([
+          fetchInfo(),
+          fetchHardware(),
+          fetchNetworkInfo().catch(() => null),
+          fetchPacks(),
+          fetchEditions(),
+          fetchFireModels().catch(() => []),
+          fetchCameras().catch(() => [])
+        ]);
       setInfo(infoData);
       setHardware(hwData);
       setNetworkInfo(netData);
       setPacks(packsData);
       setFireModels(modelsData);
+      if (camsData.length > 0) {
+        setCameras(camsData);
+      }
       const map: Record<string, "free" | "pro"> = {};
       editionsData.forEach((item: PackEditionStatus) => {
         map[item.pack_id] = item.edition;
@@ -146,8 +186,12 @@ export default function App() {
     if (monitorMode !== "live" && liveActive) {
       stopLiveCamera();
     }
+    if (monitorMode !== "matrix" && matrixPolling) {
+      setMatrixPolling(false);
+    }
   }, [monitorMode]);
 
+  // Live webcam frame loop
   useEffect(() => {
     if (!liveActive) return;
     const timer = window.setInterval(async () => {
@@ -171,9 +215,10 @@ export default function App() {
         );
         if (!blob) return;
 
-        const res = await detectFireLiveFrame(blob, selectedModelId, sensitivity, 2);
+        const res = await detectFireLiveFrame(blob, activeCameraId, selectedModelId, sensitivity, 2);
         setLiveResult(res);
-        drawLiveFireOverlay(vw, vh, res.detections);
+        setMatrixResults((prev) => ({ ...prev, [activeCameraId]: res }));
+        drawLiveFireOverlay(vw, vh, res.detections, activeCamera.zones);
 
         if (res.alarm_triggered && sirenEnabled) {
           playFireSirenPulse();
@@ -185,22 +230,63 @@ export default function App() {
           alert_level: res.alert_level,
           fire_count: res.fire_count,
           smoke_count: res.smoke_count,
-          lighting_status: "پایش زنده",
+          lighting_status: `${res.camera_name_fa} (${res.location_fa})`,
           inference_mode: res.inference_mode,
           selected_model_id: res.selected_model_id,
           detected_objects: res.detections
         });
       } catch {
-        // Ignore transient frame error
+        // Ignore transient frame errors
       } finally {
         liveBusyRef.current = false;
       }
     }, 650);
 
     return () => window.clearInterval(timer);
-  }, [liveActive, selectedModelId, sensitivity, sirenEnabled]);
+  }, [liveActive, activeCameraId, activeCamera.zones, selectedModelId, sensitivity, sirenEnabled]);
 
-  function drawLiveFireOverlay(vw: number, vh: number, detections: FireDetectionItem[]) {
+  // Multi-cam RTSP / IP polling loop
+  useEffect(() => {
+    if (!matrixPolling) return;
+    const rtspCams = cameras.filter((c) => c.enabled && c.stream_url.trim().length > 0);
+    if (rtspCams.length === 0) return;
+
+    const timer = window.setInterval(async () => {
+      for (const cam of rtspCams) {
+        try {
+          const res = await pollRtspCamera(cam.camera_id, selectedModelId, sensitivity);
+          setMatrixResults((prev) => ({ ...prev, [cam.camera_id]: res }));
+          if (res.alarm_triggered && sirenEnabled) {
+            playFireSirenPulse();
+          }
+          if (res.alert_level !== "safe") {
+            setLatestScene({
+              image_width: res.image_width,
+              image_height: res.image_height,
+              alert_level: res.alert_level,
+              fire_count: res.fire_count,
+              smoke_count: res.smoke_count,
+              lighting_status: `${res.camera_name_fa} (${res.location_fa})`,
+              inference_mode: res.inference_mode,
+              selected_model_id: res.selected_model_id,
+              detected_objects: res.detections
+            });
+          }
+        } catch {
+          // Keep polling other cameras even if one RTSP stream hiccups
+        }
+      }
+    }, 1200);
+
+    return () => window.clearInterval(timer);
+  }, [matrixPolling, cameras, selectedModelId, sensitivity, sirenEnabled]);
+
+  function drawLiveFireOverlay(
+    vw: number,
+    vh: number,
+    detections: FireDetectionItem[],
+    zones: RoiZone[]
+  ) {
     const canvas = overlayCanvasRef.current;
     if (!canvas) return;
     canvas.width = vw;
@@ -209,6 +295,31 @@ export default function App() {
     if (!ctx) return;
     ctx.clearRect(0, 0, vw, vh);
 
+    // Draw configured ROI zones
+    zones.forEach((z) => {
+      const zx = z.x_pct * vw;
+      const zy = z.y_pct * vh;
+      const zw = z.w_pct * vw;
+      const zh = z.h_pct * vh;
+      const zColor = z.zone_type === "ignore" ? "#10b981" : "#e879f9";
+      ctx.save();
+      ctx.setLineDash([8, 5]);
+      ctx.strokeStyle = zColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(zx, zy, zw, zh);
+      ctx.fillStyle = z.zone_type === "ignore" ? "rgba(16,185,129,0.12)" : "rgba(232,121,249,0.12)";
+      ctx.fillRect(zx, zy, zw, zh);
+      ctx.font = "bold 13px Vazirmatn, Tahoma, sans-serif";
+      ctx.fillStyle = zColor;
+      ctx.fillText(
+        `${z.zone_type === "ignore" ? "مجاز" : "فوق‌حساس"}: ${z.name_fa}`,
+        zx + 6,
+        Math.max(16, zy + 18)
+      );
+      ctx.restore();
+    });
+
+    // Draw fire & smoke detections
     detections.forEach((det) => {
       if (det.bbox_xywh.length !== 4) return;
       const [x, y, w, h] = det.bbox_xywh;
@@ -230,10 +341,107 @@ export default function App() {
     });
   }
 
+  function handleCanvasMouseDown(e: React.MouseEvent<HTMLDivElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    setDragStart({ x, y });
+    setDragCurrent({ x, y });
+  }
+
+  function handleCanvasMouseMove(e: React.MouseEvent<HTMLDivElement>) {
+    if (!dragStart) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    setDragCurrent({ x, y });
+  }
+
+  async function handleCanvasMouseUp() {
+    if (!dragStart || !dragCurrent) return;
+    const xPct = Math.min(dragStart.x, dragCurrent.x);
+    const yPct = Math.min(dragStart.y, dragCurrent.y);
+    const wPct = Math.abs(dragCurrent.x - dragStart.x);
+    const hPct = Math.abs(dragCurrent.y - dragStart.y);
+    setDragStart(null);
+    setDragCurrent(null);
+
+    if (wPct < 0.05 || hPct < 0.05) return;
+
+    const defaultLabel =
+      zoneDrawType === "ignore" ? "ناحیه مجاز (اجاق/جوشکاری)" : "ناحیه فوق‌حساس (تابلو برق)";
+    const newZone: RoiZone = {
+      zone_id: `zone-${Date.now()}`,
+      name_fa: zoneDrawName.trim() || defaultLabel,
+      zone_type: zoneDrawType,
+      x_pct: Number(xPct.toFixed(3)),
+      y_pct: Number(yPct.toFixed(3)),
+      w_pct: Number(wPct.toFixed(3)),
+      h_pct: Number(hPct.toFixed(3))
+    };
+
+    try {
+      const updated = await saveCameraZones(activeCameraId, [...activeCamera.zones, newZone]);
+      setCameras((prev) =>
+        prev.map((c) => (c.camera_id === updated.camera_id ? updated : c))
+      );
+      setZoneDrawName("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ذخیره ناحیه ROI");
+    }
+  }
+
+  async function handleClearZones() {
+    try {
+      const updated = await saveCameraZones(activeCameraId, []);
+      setCameras((prev) =>
+        prev.map((c) => (c.camera_id === updated.camera_id ? updated : c))
+      );
+    } catch {
+      setError("خطا در پاک کردن نواحی دوربین");
+    }
+  }
+
+  async function handleAddRtspCamera(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newCamName.trim() || !newCamUrl.trim()) return;
+    const camId = `cam-${Date.now()}`;
+    const camObj: CameraChannel = {
+      camera_id: camId,
+      name_fa: newCamName.trim(),
+      location_fa: newCamLocation.trim() || "بخش صنعتی",
+      source_type: newCamUrl.trim().startsWith("http") ? "http_snapshot" : "rtsp",
+      stream_url: newCamUrl.trim(),
+      enabled: true,
+      zones: []
+    };
+    try {
+      const saved = await saveCamera(camObj);
+      setCameras((prev) => [...prev, saved]);
+      setNewCamName("");
+      setNewCamLocation("");
+      setNewCamUrl("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در افزودن دوربین");
+    }
+  }
+
+  async function handleDeleteCamera(camId: string) {
+    try {
+      await removeCameraById(camId);
+      setCameras((prev) => prev.filter((c) => c.camera_id !== camId));
+      if (activeCameraId === camId) {
+        setActiveCameraId("cam-main");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در حذف دوربین");
+    }
+  }
+
   async function startLiveCamera() {
     setError(null);
     setLiveResult(null);
-    await resetFireMonitor();
+    await resetFireMonitor(activeCameraId);
     if (!navigator.mediaDevices?.getUserMedia) {
       setError(
         "مرورگر گوشی در اتصال HTTP اجازه دوربین زنده نمی‌دهد. از تب «بررسی عکس / دوربین گوشی» استفاده کنید."
@@ -257,7 +465,7 @@ export default function App() {
 
   function stopLiveCamera() {
     setLiveActive(false);
-    void resetFireMonitor();
+    void resetFireMonitor(activeCameraId);
     const video = videoRef.current;
     if (video && video.srcObject) {
       const tracks = (video.srcObject as MediaStream).getTracks();
@@ -401,7 +609,12 @@ export default function App() {
     setLoadingPhoto(true);
     setError(null);
     try {
-      const res = await detectFireImage(selectedFile, selectedModelId, sensitivity);
+      const res = await detectFireImage(
+        selectedFile,
+        activeCameraId,
+        selectedModelId,
+        sensitivity
+      );
       setPhotoResult(res);
       if (res.alarm_triggered && sirenEnabled) {
         playFireSirenPulse();
@@ -412,7 +625,7 @@ export default function App() {
         alert_level: res.alert_level,
         fire_count: res.fire_count,
         smoke_count: res.smoke_count,
-        lighting_status: "تحلیل تصویر",
+        lighting_status: `${res.camera_name_fa} (${res.location_fa})`,
         inference_mode: res.inference_mode,
         selected_model_id: res.selected_model_id,
         detected_objects: res.detections
@@ -478,7 +691,16 @@ export default function App() {
 
   const mobileConnectUrl = networkInfo?.mobile_urls?.[0] ?? "http://127.0.0.1:8765";
   const qrImageSrc = generateQrDataUrl(mobileConnectUrl);
-  const activeAlert = monitorMode === "live" ? liveResult : photoResult;
+  const spotlightAlert =
+    Object.values(matrixResults).find((r) => r.alert_level === "critical") ??
+    Object.values(matrixResults).find((r) => r.alert_level === "warning") ??
+    null;
+  const activeAlert =
+    monitorMode === "matrix"
+      ? spotlightAlert
+      : monitorMode === "live"
+      ? liveResult
+      : photoResult;
 
   return (
     <div className="container">
@@ -537,16 +759,18 @@ export default function App() {
             </strong>
             <span style={{ fontSize: "0.88rem", display: "block" }}>{activeAlert.advice_fa}</span>
             <span style={{ fontSize: "0.78rem", opacity: 0.9, marginTop: 4, display: "inline-block" }}>
-              ????? ?????: {activeAlert.physics_summary_fa}
+              تحلیل فیزیک: {activeAlert.physics_summary_fa}
               {activeAlert.false_alarm_filtered_count > 0
-                ? ` | ????? ???? ????????: ${activeAlert.false_alarm_filtered_count}`
+                ? ` | آلارم کاذب مسدودشده: ${activeAlert.false_alarm_filtered_count}`
                 : ""}
             </span>
           </div>
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => speakBilingualText(`${activeAlert.status_title_fa}. ${activeAlert.advice_fa}`)}
+            onClick={() =>
+              speakBilingualText(`${activeAlert.status_title_fa}. ${activeAlert.advice_fa}`)
+            }
             disabled={isSpeaking}
           >
             {isSpeaking ? "در حال پخش..." : "اعلام صوتی 🔊"}
@@ -598,7 +822,7 @@ export default function App() {
                 <div>
                   <strong>{pack.name}</strong>
                   <div className="muted" style={{ fontSize: "0.82rem", marginTop: 4 }}>
-                    نسخه {pack.version} • تشخیص شعله، دود و تایید چندفریمی
+                    نسخه {pack.version} • چنددوربینه RTSP، نواحی ROI و فیزیک شعله
                   </div>
                 </div>
                 <span className={`badge ${activeEdition === "pro" ? "pro" : ""}`}>
@@ -634,14 +858,21 @@ export default function App() {
             marginBottom: 14
           }}
         >
-          <h2 style={{ margin: 0 }}>اتاق پایش آتش‌سوزی و دود (Live & Photo)</h2>
-          <div style={{ display: "flex", gap: 8 }}>
+          <h2 style={{ margin: 0 }}>اتاق کنترل چنددوربینه و ناحیه‌بندی هوشمند (ROI)</h2>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               type="button"
               className={`btn ${monitorMode === "live" ? "btn-primary" : "btn-secondary"}`}
               onClick={() => setMonitorMode("live")}
             >
-              پایش زنده دوربین 🎥
+              پایش زنده + ویرایشگر ROI 🎥
+            </button>
+            <button
+              type="button"
+              className={`btn ${monitorMode === "matrix" ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => setMonitorMode("matrix")}
+            >
+              دیوار چنددوربینه (RTSP / IP) 🛰️
             </button>
             <button
               type="button"
@@ -654,6 +885,22 @@ export default function App() {
         </div>
 
         <div className="grid" style={{ marginBottom: 12 }}>
+          <div>
+            <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
+              دوربین فعال:
+            </label>
+            <select
+              className="input-text"
+              value={activeCameraId}
+              onChange={(e) => setActiveCameraId(e.target.value)}
+            >
+              {cameras.map((cam) => (
+                <option key={cam.camera_id} value={cam.camera_id}>
+                  {cam.name_fa} — {cam.location_fa} ({cam.zones.length} ناحیه ROI)
+                </option>
+              ))}
+            </select>
+          </div>
           <div>
             <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
               مدل تشخیص حریق:
@@ -673,7 +920,7 @@ export default function App() {
           </div>
           <div>
             <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
-              حساسیت تشخیص شعله و دود: {Math.round(sensitivity * 100)}%
+              حساسیت تشخیص: {Math.round(sensitivity * 100)}%
             </label>
             <input
               type="range"
@@ -687,7 +934,7 @@ export default function App() {
           </div>
         </div>
 
-        {monitorMode === "live" ? (
+        {monitorMode === "live" && (
           <div>
             <div className="actions-row" style={{ marginBottom: 12 }}>
               {!liveActive ? (
@@ -701,7 +948,7 @@ export default function App() {
               )}
               {liveResult && (
                 <span className="badge online">
-                  شعله: {liveResult.fire_count} • دود: {liveResult.smoke_count} • زمان پردازش:{" "}
+                  شعله: {liveResult.fire_count} • دود: {liveResult.smoke_count} • پردازش:{" "}
                   {liveResult.elapsed_ms} ms
                 </span>
               )}
@@ -709,11 +956,56 @@ export default function App() {
 
             <div
               style={{
+                display: "flex",
+                gap: 8,
+                flexWrap: "wrap",
+                alignItems: "center",
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "rgba(15, 23, 42, 0.75)",
+                border: "1px solid rgba(148, 163, 184, 0.2)",
+                marginBottom: 12
+              }}
+            >
+              <span style={{ fontSize: "0.82rem", color: "#cbd5e1" }}>
+                رسم ناحیه با کشیدن موس روی تصویر:
+              </span>
+              <select
+                className="input-text"
+                style={{ width: "auto" }}
+                value={zoneDrawType}
+                onChange={(e) => setZoneDrawType(e.target.value as "ignore" | "critical")}
+              >
+                <option value="ignore">ناحیه مجاز (نادیده گرفتن شعله اجاق/جوشکاری)</option>
+                <option value="critical">ناحیه فوق‌حساس (تابلو برق / انبار)</option>
+              </select>
+              <input
+                type="text"
+                className="input-text"
+                style={{ width: 190 }}
+                value={zoneDrawName}
+                onChange={(e) => setZoneDrawName(e.target.value)}
+                placeholder="نام ناحیه (مثلاً: اجاق گاز)"
+              />
+              {activeCamera.zones.length > 0 && (
+                <button type="button" className="btn btn-secondary" onClick={handleClearZones}>
+                  پاک کردن نواحی ({activeCamera.zones.length})
+                </button>
+              )}
+            </div>
+
+            <div
+              onMouseDown={handleCanvasMouseDown}
+              onMouseMove={handleCanvasMouseMove}
+              onMouseUp={handleCanvasMouseUp}
+              style={{
                 position: "relative",
                 width: "100%",
-                maxWidth: 680,
+                maxWidth: 720,
                 borderRadius: 12,
                 overflow: "hidden",
+                cursor: "crosshair",
+                userSelect: "none",
                 border:
                   liveResult?.alert_level === "critical"
                     ? "2px solid #ef4444"
@@ -737,10 +1029,187 @@ export default function App() {
                   pointerEvents: "none"
                 }}
               />
+              {dragStart && dragCurrent && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${Math.min(dragStart.x, dragCurrent.x) * 100}%`,
+                    top: `${Math.min(dragStart.y, dragCurrent.y) * 100}%`,
+                    width: `${Math.abs(dragCurrent.x - dragStart.x) * 100}%`,
+                    height: `${Math.abs(dragCurrent.y - dragStart.y) * 100}%`,
+                    border: `2px dashed ${zoneDrawType === "ignore" ? "#10b981" : "#e879f9"}`,
+                    background:
+                      zoneDrawType === "ignore"
+                        ? "rgba(16, 185, 129, 0.2)"
+                        : "rgba(232, 121, 249, 0.2)",
+                    pointerEvents: "none"
+                  }}
+                />
+              )}
               <canvas ref={captureCanvasRef} style={{ display: "none" }} />
             </div>
           </div>
-        ) : (
+        )}
+
+        {monitorMode === "matrix" && (
+          <div>
+            <form
+              onSubmit={handleAddRtspCamera}
+              style={{
+                display: "flex",
+                gap: 8,
+                flexWrap: "wrap",
+                marginBottom: 14,
+                padding: 12,
+                borderRadius: 10,
+                background: "rgba(15, 23, 42, 0.7)",
+                border: "1px solid rgba(56, 189, 248, 0.25)"
+              }}
+            >
+              <input
+                type="text"
+                className="input-text"
+                style={{ flex: 1, minWidth: 140 }}
+                value={newCamName}
+                onChange={(e) => setNewCamName(e.target.value)}
+                placeholder="نام دوربین (مثلاً: دوربین انبار ۱)"
+              />
+              <input
+                type="text"
+                className="input-text"
+                style={{ flex: 1, minWidth: 140 }}
+                value={newCamLocation}
+                onChange={(e) => setNewCamLocation(e.target.value)}
+                placeholder="محل نصب (مثلاً: سالن تولید)"
+              />
+              <input
+                type="text"
+                dir="ltr"
+                className="input-text"
+                style={{ flex: 2, minWidth: 220 }}
+                value={newCamUrl}
+                onChange={(e) => setNewCamUrl(e.target.value)}
+                placeholder="rtsp://user:pass@192.168.1.50:554/stream1"
+              />
+              <button type="submit" className="btn btn-primary">
+                افزودن دوربین +
+              </button>
+            </form>
+
+            <div className="actions-row" style={{ marginBottom: 14 }}>
+              <button
+                type="button"
+                className={`btn ${matrixPolling ? "btn-secondary" : "btn-primary"}`}
+                onClick={() => setMatrixPolling((v) => !v)}
+              >
+                {matrixPolling
+                  ? "توقف پایش ماتریسی دوربین‌های شبکه ⏹️"
+                  : "شروع پایش هم‌زمان تمام دوربین‌های شبکه 🛰️"}
+              </button>
+            </div>
+
+            {spotlightAlert && (
+              <div
+                style={{
+                  border: "2px solid #ef4444",
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 14,
+                  background: "rgba(239, 68, 68, 0.14)"
+                }}
+              >
+                <strong style={{ color: "#fecaca", display: "block", marginBottom: 8 }}>
+                  زوم خودکار روی کانون خطر: {spotlightAlert.camera_name_fa} (
+                  {spotlightAlert.location_fa})
+                </strong>
+                {spotlightAlert.annotated_image_b64 && (
+                  <img
+                    src={spotlightAlert.annotated_image_b64}
+                    alt="زوم کانون خطر"
+                    className="preview-img"
+                    style={{ maxHeight: 320, borderColor: "#ef4444" }}
+                  />
+                )}
+              </div>
+            )}
+
+            <div className="grid">
+              {cameras.map((cam) => {
+                const res = matrixResults[cam.camera_id];
+                const isCrit = res?.alert_level === "critical";
+                return (
+                  <div
+                    key={cam.camera_id}
+                    className="card"
+                    style={{
+                      borderColor: isCrit ? "#ef4444" : "rgba(148, 163, 184, 0.25)",
+                      marginBottom: 0
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 8
+                      }}
+                    >
+                      <div>
+                        <strong>{cam.name_fa}</strong>
+                        <div className="muted" style={{ fontSize: "0.78rem" }}>
+                          {cam.location_fa} • {cam.source_type}
+                        </div>
+                      </div>
+                      {cam.camera_id !== "cam-main" && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                          onClick={() => handleDeleteCamera(cam.camera_id)}
+                        >
+                          حذف
+                        </button>
+                      )}
+                    </div>
+
+                    {res?.annotated_image_b64 ? (
+                      <img
+                        src={res.annotated_image_b64}
+                        alt={cam.name_fa}
+                        style={{ width: "100%", borderRadius: 8, marginBottom: 8 }}
+                      />
+                    ) : (
+                      <div
+                        className="muted"
+                        style={{
+                          padding: 20,
+                          textAlign: "center",
+                          borderRadius: 8,
+                          background: "rgba(7, 11, 20, 0.6)",
+                          fontSize: "0.82rem",
+                          marginBottom: 8
+                        }}
+                      >
+                        {cam.stream_url
+                          ? "آماده دریافت تصویر از جریان RTSP / IP"
+                          : "دوربین مرورگر (فعال در تب پایش زنده)"}
+                      </div>
+                    )}
+
+                    <div style={{ fontSize: "0.82rem" }}>
+                      وضعیت:{" "}
+                      <strong style={{ color: isCrit ? "#f87171" : "#34d399" }}>
+                        {res ? res.status_title_fa : "در انتظار پایش"}
+                      </strong>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {monitorMode === "photo" && (
           <form className="qa-form" onSubmit={handlePhotoDetect}>
             <input
               ref={galleryInputRef}
@@ -832,7 +1301,7 @@ export default function App() {
       <section className="card">
         <h2>دستیار هوشمند ایمنی حریق پارسا (Fire Safety Copilot)</h2>
         <p className="muted" style={{ fontSize: "0.84rem", marginTop: -4, marginBottom: 12 }}>
-          تحلیل سطح خطر، پیشنهاد خاموش‌کننده مناسب و صدور گزارش حادثه بر اساس تصویر یا دوربین زنده
+          تحلیل سطح خطر، پیشنهاد خاموش‌کننده مناسب و صدور گزارش حادثه بر اساس دوربین فعال
         </p>
 
         <div

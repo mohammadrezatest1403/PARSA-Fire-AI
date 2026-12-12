@@ -86,6 +86,7 @@ def build_windows_exe() -> Path:
         "--hidden-import",
         "products.pack_fire_smoke.detector",
         "products.pack_fire_smoke.physics",
+        "products.pack_fire_smoke.zones",
         "--hidden-import",
         "uvicorn.logging",
         "--hidden-import",

@@ -1,4 +1,4 @@
-const API_BASE =
+﻿const API_BASE =
   window.location.port === "5173" ? "http://127.0.0.1:8765" : "";
 
 export interface PlatformInfo {
@@ -60,6 +60,26 @@ export interface FireModelOption {
   installed: boolean;
 }
 
+export interface RoiZone {
+  zone_id: string;
+  name_fa: string;
+  zone_type: "ignore" | "critical";
+  x_pct: number;
+  y_pct: number;
+  w_pct: number;
+  h_pct: number;
+}
+
+export interface CameraChannel {
+  camera_id: string;
+  name_fa: string;
+  location_fa: string;
+  source_type: "browser_cam" | "rtsp" | "http_snapshot";
+  stream_url: string;
+  enabled: boolean;
+  zones: RoiZone[];
+}
+
 export interface FireDetectionItem {
   label_en: string;
   label_fa: string;
@@ -70,11 +90,16 @@ export interface FireDetectionItem {
 
 export interface FireDetectionResponse {
   pack_id: string;
+  camera_id: string;
+  camera_name_fa: string;
+  location_fa: string;
   alert_level: "safe" | "warning" | "critical";
   alarm_triggered: boolean;
   consecutive_alert_frames: number;
   fire_count: number;
   smoke_count: number;
+  ignored_zone_hits: number;
+  critical_zones_triggered: string[];
   fire_stage: string;
   flicker_score: number;
   upward_drift_score: number;
@@ -104,13 +129,6 @@ export interface VisualSceneContext {
   alert_level: string;
   fire_count: number;
   smoke_count: number;
-  fire_stage: string;
-  flicker_score: number;
-  upward_drift_score: number;
-  growth_rate_pct_per_sec: number;
-  low_light_enhanced: boolean;
-  false_alarm_filtered_count: number;
-  physics_summary_fa: string;
   lighting_status: string;
   inference_mode: string;
   selected_model_id: string | null;
@@ -161,6 +179,71 @@ export async function fetchFireModels(): Promise<FireModelOption[]> {
   return res.json();
 }
 
+export async function fetchCameras(): Promise<CameraChannel[]> {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/cameras`);
+  if (!res.ok) throw new Error("خطا در دریافت لیست دوربین‌ها");
+  return res.json();
+}
+
+export async function saveCamera(camera: CameraChannel): Promise<CameraChannel> {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/cameras`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(camera)
+  });
+  if (!res.ok) throw new Error("خطا در ثبت دوربین جدید");
+  return res.json();
+}
+
+export async function removeCameraById(cameraId: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/packs/pack_fire_smoke/cameras/${encodeURIComponent(cameraId)}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "امکان حذف این دوربین وجود ندارد" }));
+    throw new Error(err.detail || "خطا در حذف دوربین");
+  }
+}
+
+export async function saveCameraZones(
+  cameraId: string,
+  zones: RoiZone[]
+): Promise<CameraChannel> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/packs/pack_fire_smoke/cameras/${encodeURIComponent(cameraId)}/zones`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(zones)
+    }
+  );
+  if (!res.ok) throw new Error("خطا در ذخیره نواحی ROI");
+  return res.json();
+}
+
+export async function pollRtspCamera(
+  cameraId: string,
+  modelId: string = "auto",
+  confThreshold: number = 0.35
+): Promise<FireDetectionResponse> {
+  const formData = new FormData();
+  formData.append("model_id", modelId);
+  formData.append("conf_threshold", String(confThreshold));
+  formData.append("confirm_frames", "2");
+  formData.append("include_annotated", "true");
+
+  const res = await fetch(
+    `${API_BASE}/api/v1/packs/pack_fire_smoke/cameras/${encodeURIComponent(cameraId)}/poll`,
+    { method: "POST", body: formData }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "خطا در دریافت تصویر از دوربین شبکه" }));
+    throw new Error(err.detail || "خطا در دریافت تصویر از دوربین شبکه");
+  }
+  return res.json();
+}
+
 export async function activateLicenseKey(
   licenseKey: string
 ): Promise<PackEditionStatus[]> {
@@ -178,11 +261,13 @@ export async function activateLicenseKey(
 
 export async function detectFireImage(
   file: File,
+  cameraId: string = "cam-main",
   modelId: string = "auto",
   confThreshold: number = 0.35
 ): Promise<FireDetectionResponse> {
   const formData = new FormData();
   formData.append("image", file);
+  formData.append("camera_id", cameraId);
   formData.append("model_id", modelId);
   formData.append("conf_threshold", String(confThreshold));
   formData.append("include_annotated", "true");
@@ -200,12 +285,14 @@ export async function detectFireImage(
 
 export async function detectFireLiveFrame(
   blob: Blob,
+  cameraId: string = "cam-main",
   modelId: string = "auto",
   confThreshold: number = 0.35,
   confirmFrames: number = 2
 ): Promise<FireDetectionResponse> {
   const formData = new FormData();
   formData.append("image", blob, "stream.jpg");
+  formData.append("camera_id", cameraId);
   formData.append("model_id", modelId);
   formData.append("conf_threshold", String(confThreshold));
   formData.append("confirm_frames", String(confirmFrames));
@@ -220,9 +307,12 @@ export async function detectFireLiveFrame(
   return res.json();
 }
 
-export async function resetFireMonitor(): Promise<void> {
+export async function resetFireMonitor(cameraId: string = "cam-main"): Promise<void> {
+  const formData = new FormData();
+  formData.append("camera_id", cameraId);
   await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/reset-monitor`, {
-    method: "POST"
+    method: "POST",
+    body: formData
   }).catch(() => {});
 }
 
