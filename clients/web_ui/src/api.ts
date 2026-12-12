@@ -80,6 +80,26 @@ export interface CameraChannel {
   zones: RoiZone[];
 }
 
+export interface IncidentRecord {
+  incident_id: string;
+  created_at_iso: string;
+  camera_id: string;
+  camera_name_fa: string;
+  location_fa: string;
+  alert_level: string;
+  fire_stage: string;
+  fire_count: number;
+  smoke_count: number;
+  max_confidence: number;
+  growth_rate: number;
+  critical_zones: string;
+  status_title_fa: string;
+  advice_fa: string;
+  has_snapshot: boolean;
+  has_clip: boolean;
+  acknowledged: boolean;
+}
+
 export interface FireDetectionItem {
   label_en: string;
   label_fa: string;
@@ -95,6 +115,7 @@ export interface FireDetectionResponse {
   location_fa: string;
   alert_level: "safe" | "warning" | "critical";
   alarm_triggered: boolean;
+  latest_incident_id: string | null;
   consecutive_alert_frames: number;
   fire_count: number;
   smoke_count: number;
@@ -220,6 +241,43 @@ export async function saveCameraZones(
   );
   if (!res.ok) throw new Error("خطا در ذخیره نواحی ROI");
   return res.json();
+}
+
+export async function fetchIncidents(): Promise<IncidentRecord[]> {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/incidents`);
+  if (!res.ok) throw new Error("خطا در دریافت آرشیو حوادث");
+  return res.json();
+}
+
+export async function acknowledgeIncidentById(incidentId: string): Promise<void> {
+  await fetch(
+    `${API_BASE}/api/v1/packs/pack_fire_smoke/incidents/${encodeURIComponent(incidentId)}/ack`,
+    { method: "POST" }
+  );
+}
+
+export async function deleteIncidentById(incidentId: string): Promise<void> {
+  await fetch(
+    `${API_BASE}/api/v1/packs/pack_fire_smoke/incidents/${encodeURIComponent(incidentId)}`,
+    { method: "DELETE" }
+  );
+}
+
+export function getIncidentSnapshotUrl(incidentId: string): string {
+  return `${API_BASE}/api/v1/packs/pack_fire_smoke/incidents/${encodeURIComponent(incidentId)}/snapshot`;
+}
+
+export function getIncidentClipUrl(incidentId: string): string {
+  return `${API_BASE}/api/v1/packs/pack_fire_smoke/incidents/${encodeURIComponent(incidentId)}/clip`;
+}
+
+export function getExcelCsvReportUrl(): string {
+  return `${API_BASE}/api/v1/packs/pack_fire_smoke/reports/excel-csv`;
+}
+
+export function getOfficialReportUrl(incidentId?: string): string {
+  const base = `${API_BASE}/api/v1/packs/pack_fire_smoke/reports/official-html`;
+  return incidentId ? `${base}?incident_id=${encodeURIComponent(incidentId)}` : base;
 }
 
 export async function pollRtspCamera(

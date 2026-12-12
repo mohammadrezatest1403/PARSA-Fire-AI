@@ -1,21 +1,29 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import {
+  acknowledgeIncidentById,
   activateLicenseKey,
   CameraChannel,
   ChatTurn,
+  deleteIncidentById,
   detectFireImage,
   detectFireLiveFrame,
   fetchCameras,
   fetchEditions,
   fetchFireModels,
   fetchHardware,
+  fetchIncidents,
   fetchInfo,
   fetchNetworkInfo,
   fetchPacks,
   FireDetectionItem,
   FireDetectionResponse,
   FireModelOption,
+  getExcelCsvReportUrl,
+  getIncidentClipUrl,
+  getIncidentSnapshotUrl,
+  getOfficialReportUrl,
   HardwareProfile,
+  IncidentRecord,
   NetworkAccessInfo,
   PackEditionStatus,
   PackMetadata,
@@ -70,7 +78,7 @@ export default function App() {
   const [selectedModelId, setSelectedModelId] = useState<string>("auto");
   const [sensitivity, setSensitivity] = useState<number>(0.35);
 
-  // Multi-Cam & ROI states
+  // Multi-Cam, ROI & Incident Blackbox states
   const [cameras, setCameras] = useState<CameraChannel[]>([]);
   const [activeCameraId, setActiveCameraId] = useState<string>("cam-main");
   const [newCamName, setNewCamName] = useState("");
@@ -78,6 +86,7 @@ export default function App() {
   const [newCamUrl, setNewCamUrl] = useState("");
   const [matrixPolling, setMatrixPolling] = useState(false);
   const [matrixResults, setMatrixResults] = useState<Record<string, FireDetectionResponse>>({});
+  const [incidents, setIncidents] = useState<IncidentRecord[]>([]);
 
   // ROI Zone drawing states
   const [zoneDrawType, setZoneDrawType] = useState<"ignore" | "critical">("ignore");
@@ -89,8 +98,8 @@ export default function App() {
   const [licenseSuccess, setLicenseSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Monitor Mode: "live" | "matrix" | "photo"
-  const [monitorMode, setMonitorMode] = useState<"live" | "matrix" | "photo">("live");
+  // Monitor Mode: "live" | "matrix" | "photo" | "blackbox"
+  const [monitorMode, setMonitorMode] = useState<"live" | "matrix" | "photo" | "blackbox">("live");
   const [sirenEnabled, setSirenEnabled] = useState<boolean>(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -113,7 +122,7 @@ export default function App() {
     {
       role: "assistant",
       content:
-        "سلام! من دستیار تخصصی ایمنی حریق PARSA Fire AI هستم. دوربین زنده یا ماتریس چنددوربینه را روشن کنید تا وضعیت شعله، دود، نواحی حساس و راهکار اطفای حریق را اعلام کنم."
+        "سلام! من دستیار تخصصی ایمنی حریق PARSA Fire AI هستم. دوربین زنده یا ماتریس چنددوربینه را روشن کنید تا وضعیت شعله، دود، نواحی حساس و گزارش‌های جعبه‌سیاه را بررسی کنم."
     }
   ]);
   const [chatInput, setChatInput] = useState("");
@@ -141,10 +150,15 @@ export default function App() {
       zones: []
     };
 
+  async function refreshIncidents() {
+    const list = await fetchIncidents().catch(() => []);
+    setIncidents(list);
+  }
+
   async function loadDashboard() {
     try {
       setError(null);
-      const [infoData, hwData, netData, packsData, editionsData, modelsData, camsData] =
+      const [infoData, hwData, netData, packsData, editionsData, modelsData, camsData, incData] =
         await Promise.all([
           fetchInfo(),
           fetchHardware(),
@@ -152,13 +166,15 @@ export default function App() {
           fetchPacks(),
           fetchEditions(),
           fetchFireModels().catch(() => []),
-          fetchCameras().catch(() => [])
+          fetchCameras().catch(() => []),
+          fetchIncidents().catch(() => [])
         ]);
       setInfo(infoData);
       setHardware(hwData);
       setNetworkInfo(netData);
       setPacks(packsData);
       setFireModels(modelsData);
+      setIncidents(incData);
       if (camsData.length > 0) {
         setCameras(camsData);
       }
@@ -188,6 +204,9 @@ export default function App() {
     }
     if (monitorMode !== "matrix" && matrixPolling) {
       setMatrixPolling(false);
+    }
+    if (monitorMode === "blackbox") {
+      void refreshIncidents();
     }
   }, [monitorMode]);
 
@@ -220,6 +239,9 @@ export default function App() {
         setMatrixResults((prev) => ({ ...prev, [activeCameraId]: res }));
         drawLiveFireOverlay(vw, vh, res.detections, activeCamera.zones);
 
+        if (res.latest_incident_id) {
+          void refreshIncidents();
+        }
         if (res.alarm_triggered && sirenEnabled) {
           playFireSirenPulse();
         }
@@ -256,6 +278,9 @@ export default function App() {
         try {
           const res = await pollRtspCamera(cam.camera_id, selectedModelId, sensitivity);
           setMatrixResults((prev) => ({ ...prev, [cam.camera_id]: res }));
+          if (res.latest_incident_id) {
+            void refreshIncidents();
+          }
           if (res.alarm_triggered && sirenEnabled) {
             playFireSirenPulse();
           }
@@ -295,7 +320,6 @@ export default function App() {
     if (!ctx) return;
     ctx.clearRect(0, 0, vw, vh);
 
-    // Draw configured ROI zones
     zones.forEach((z) => {
       const zx = z.x_pct * vw;
       const zy = z.y_pct * vh;
@@ -319,7 +343,6 @@ export default function App() {
       ctx.restore();
     });
 
-    // Draw fire & smoke detections
     detections.forEach((det) => {
       if (det.bbox_xywh.length !== 4) return;
       const [x, y, w, h] = det.bbox_xywh;
@@ -436,6 +459,16 @@ export default function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در حذف دوربین");
     }
+  }
+
+  async function handleAcknowledgeIncident(incId: string) {
+    await acknowledgeIncidentById(incId);
+    await refreshIncidents();
+  }
+
+  async function handleDeleteIncident(incId: string) {
+    await deleteIncidentById(incId);
+    await refreshIncidents();
   }
 
   async function startLiveCamera() {
@@ -616,6 +649,9 @@ export default function App() {
         sensitivity
       );
       setPhotoResult(res);
+      if (res.latest_incident_id) {
+        void refreshIncidents();
+      }
       if (res.alarm_triggered && sirenEnabled) {
         playFireSirenPulse();
       }
@@ -700,7 +736,9 @@ export default function App() {
       ? spotlightAlert
       : monitorMode === "live"
       ? liveResult
-      : photoResult;
+      : monitorMode === "photo"
+      ? photoResult
+      : null;
 
   return (
     <div className="container">
@@ -765,16 +803,29 @@ export default function App() {
                 : ""}
             </span>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() =>
-              speakBilingualText(`${activeAlert.status_title_fa}. ${activeAlert.advice_fa}`)
-            }
-            disabled={isSpeaking}
-          >
-            {isSpeaking ? "در حال پخش..." : "اعلام صوتی 🔊"}
-          </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {activeAlert.latest_incident_id && (
+              <a
+                href={getOfficialReportUrl(activeAlert.latest_incident_id)}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-secondary"
+                style={{ textDecoration: "none" }}
+              >
+                گزارش رسمی حادثه (PDF) 📄
+              </a>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() =>
+                speakBilingualText(`${activeAlert.status_title_fa}. ${activeAlert.advice_fa}`)
+              }
+              disabled={isSpeaking}
+            >
+              {isSpeaking ? "در حال پخش..." : "اعلام صوتی 🔊"}
+            </button>
+          </div>
         </div>
       )}
 
@@ -822,7 +873,7 @@ export default function App() {
                 <div>
                   <strong>{pack.name}</strong>
                   <div className="muted" style={{ fontSize: "0.82rem", marginTop: 4 }}>
-                    نسخه {pack.version} • چنددوربینه RTSP، نواحی ROI و فیزیک شعله
+                    نسخه {pack.version} • جعبه‌سیاه ویدیویی، گزارش PDF/Excel و چنددوربینه
                   </div>
                 </div>
                 <span className={`badge ${activeEdition === "pro" ? "pro" : ""}`}>
@@ -858,81 +909,90 @@ export default function App() {
             marginBottom: 14
           }}
         >
-          <h2 style={{ margin: 0 }}>اتاق کنترل چنددوربینه و ناحیه‌بندی هوشمند (ROI)</h2>
+          <h2 style={{ margin: 0 }}>اتاق کنترل حریق، چنددوربینه و جعبه‌سیاه حوادث</h2>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               type="button"
               className={`btn ${monitorMode === "live" ? "btn-primary" : "btn-secondary"}`}
               onClick={() => setMonitorMode("live")}
             >
-              پایش زنده + ویرایشگر ROI 🎥
+              پایش زنده + ROI 🎥
             </button>
             <button
               type="button"
               className={`btn ${monitorMode === "matrix" ? "btn-primary" : "btn-secondary"}`}
               onClick={() => setMonitorMode("matrix")}
             >
-              دیوار چنددوربینه (RTSP / IP) 🛰️
+              دیوار چنددوربینه 🛰️
             </button>
             <button
               type="button"
               className={`btn ${monitorMode === "photo" ? "btn-primary" : "btn-secondary"}`}
               onClick={() => setMonitorMode("photo")}
             >
-              بررسی عکس / دوربین گوشی 🔥
+              بررسی عکس 🔥
+            </button>
+            <button
+              type="button"
+              className={`btn ${monitorMode === "blackbox" ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => setMonitorMode("blackbox")}
+            >
+              جعبه‌سیاه حوادث ({incidents.length}) 📼
             </button>
           </div>
         </div>
 
-        <div className="grid" style={{ marginBottom: 12 }}>
-          <div>
-            <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
-              دوربین فعال:
-            </label>
-            <select
-              className="input-text"
-              value={activeCameraId}
-              onChange={(e) => setActiveCameraId(e.target.value)}
-            >
-              {cameras.map((cam) => (
-                <option key={cam.camera_id} value={cam.camera_id}>
-                  {cam.name_fa} — {cam.location_fa} ({cam.zones.length} ناحیه ROI)
-                </option>
-              ))}
-            </select>
+        {monitorMode !== "blackbox" && (
+          <div className="grid" style={{ marginBottom: 12 }}>
+            <div>
+              <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
+                دوربین فعال:
+              </label>
+              <select
+                className="input-text"
+                value={activeCameraId}
+                onChange={(e) => setActiveCameraId(e.target.value)}
+              >
+                {cameras.map((cam) => (
+                  <option key={cam.camera_id} value={cam.camera_id}>
+                    {cam.name_fa} — {cam.location_fa} ({cam.zones.length} ناحیه ROI)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
+                مدل تشخیص حریق:
+              </label>
+              <select
+                className="input-text"
+                value={selectedModelId}
+                onChange={(e) => setSelectedModelId(e.target.value)}
+              >
+                <option value="auto">خودکار (مدل ONNX اختصاصی یا حسگر فوری داخلی)</option>
+                {fireModels.map((m) => (
+                  <option key={m.model_id} value={m.model_id}>
+                    {m.description_fa} ({m.installed ? "نصب‌شده" : "آماده نصب"})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
+                حساسیت تشخیص: {Math.round(sensitivity * 100)}%
+              </label>
+              <input
+                type="range"
+                min="0.20"
+                max="0.75"
+                step="0.05"
+                value={sensitivity}
+                onChange={(e) => setSensitivity(parseFloat(e.target.value))}
+                style={{ width: "100%", marginTop: 8 }}
+              />
+            </div>
           </div>
-          <div>
-            <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
-              مدل تشخیص حریق:
-            </label>
-            <select
-              className="input-text"
-              value={selectedModelId}
-              onChange={(e) => setSelectedModelId(e.target.value)}
-            >
-              <option value="auto">خودکار (مدل ONNX اختصاصی یا حسگر فوری داخلی)</option>
-              {fireModels.map((m) => (
-                <option key={m.model_id} value={m.model_id}>
-                  {m.description_fa} ({m.installed ? "نصب‌شده" : "آماده نصب"})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="muted" style={{ display: "block", fontSize: "0.82rem", marginBottom: 6 }}>
-              حساسیت تشخیص: {Math.round(sensitivity * 100)}%
-            </label>
-            <input
-              type="range"
-              min="0.20"
-              max="0.75"
-              step="0.05"
-              value={sensitivity}
-              onChange={(e) => setSensitivity(parseFloat(e.target.value))}
-              style={{ width: "100%", marginTop: 8 }}
-            />
-          </div>
-        </div>
+        )}
 
         {monitorMode === "live" && (
           <div>
@@ -1295,6 +1355,144 @@ export default function App() {
               </button>
             </div>
           </form>
+        )}
+
+        {monitorMode === "blackbox" && (
+          <div>
+            <div className="actions-row" style={{ marginBottom: 14 }}>
+              <a
+                href={getExcelCsvReportUrl()}
+                download="parsa-fire-incidents.csv"
+                className="btn btn-primary"
+                style={{ textDecoration: "none" }}
+              >
+                دانلود خروجی اکسل (Excel CSV) 📊
+              </a>
+              <a
+                href={getOfficialReportUrl()}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-secondary"
+                style={{ textDecoration: "none" }}
+              >
+                گزارش رسمی آتش‌نشانی و بیمه (PDF / چاپ) 📄
+              </a>
+              <button type="button" className="btn btn-secondary" onClick={refreshIncidents}>
+                به‌روزرسانی آرشیو 🔄
+              </button>
+            </div>
+
+            {incidents.length === 0 ? (
+              <div
+                className="muted"
+                style={{
+                  padding: 24,
+                  textAlign: "center",
+                  borderRadius: 12,
+                  background: "rgba(7, 11, 20, 0.65)"
+                }}
+              >
+                هنوز هیچ هشدار حریقی در جعبه‌سیاه ثبت نشده است. با شناسایی اولین شعله یا دود، ویدیوی
+                قبل از حادثه و گزارش مستند به‌صورت خودکار اینجا ذخیره می‌شود.
+              </div>
+            ) : (
+              <div className="grid">
+                {incidents.map((inc) => (
+                  <div
+                    key={inc.incident_id}
+                    className="card"
+                    style={{
+                      borderColor:
+                        inc.alert_level === "critical"
+                          ? "rgba(239, 68, 68, 0.65)"
+                          : "rgba(245, 158, 11, 0.65)",
+                      marginBottom: 0
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 8
+                      }}
+                    >
+                      <strong style={{ fontSize: "0.9rem" }}>{inc.incident_id}</strong>
+                      <span className={`badge ${inc.acknowledged ? "online" : ""}`}>
+                        {inc.acknowledged ? "تأیید و بررسی شد ✅" : "نیازمند بررسی اپراتور"}
+                      </span>
+                    </div>
+
+                    <div className="muted" style={{ fontSize: "0.8rem", marginBottom: 8 }}>
+                      زمان: {inc.created_at_iso} • {inc.camera_name_fa} ({inc.location_fa})
+                    </div>
+
+                    {inc.has_snapshot && (
+                      <img
+                        src={getIncidentSnapshotUrl(inc.incident_id)}
+                        alt={inc.incident_id}
+                        style={{
+                          width: "100%",
+                          maxHeight: 190,
+                          objectFit: "cover",
+                          borderRadius: 8,
+                          marginBottom: 8
+                        }}
+                      />
+                    )}
+
+                    <div style={{ fontSize: "0.85rem", marginBottom: 10 }}>
+                      <strong>{inc.status_title_fa}</strong>
+                      <div className="muted" style={{ fontSize: "0.8rem", marginTop: 4 }}>
+                        شعله: {inc.fire_count} • دود: {inc.smoke_count} • اطمینان:{" "}
+                        {Math.round(inc.max_confidence * 100)}% • نرخ رشد: {inc.growth_rate}%/s
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {inc.has_clip && (
+                        <a
+                          href={getIncidentClipUrl(inc.incident_id)}
+                          download={`${inc.incident_id}.avi`}
+                          className="btn btn-primary"
+                          style={{ fontSize: "0.78rem", padding: "6px 10px", textDecoration: "none" }}
+                        >
+                          ویدیوی جعبه‌سیاه (AVI) 🎬
+                        </a>
+                      )}
+                      <a
+                        href={getOfficialReportUrl(inc.incident_id)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-secondary"
+                        style={{ fontSize: "0.78rem", padding: "6px 10px", textDecoration: "none" }}
+                      >
+                        برگه گزارش PDF 🖨️
+                      </a>
+                      {!inc.acknowledged && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ fontSize: "0.78rem", padding: "6px 10px" }}
+                          onClick={() => handleAcknowledgeIncident(inc.incident_id)}
+                        >
+                          تأیید ✅
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ fontSize: "0.78rem", padding: "6px 10px" }}
+                        onClick={() => handleDeleteIncident(inc.incident_id)}
+                      >
+                        حذف
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </section>
 
