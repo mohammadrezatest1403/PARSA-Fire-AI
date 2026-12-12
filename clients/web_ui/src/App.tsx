@@ -227,6 +227,7 @@ export default function App() {
   const [sirenEnabled, setSirenEnabled] = useState(true);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [showPwaHelp, setShowPwaHelp] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   const [models, setModels] = useState<FireModelOption[]>([]);
   const [model, setModel] = useState("auto");
@@ -595,6 +596,15 @@ export default function App() {
 
   const stage = (
     <div className="stage">
+      <div className="hud-top">
+        <span className="hud-pill">
+          {mode === "live" && <i className="hud-rec" />}
+          {mode === "live" ? "پایش زنده • LIVE" : mode === "image" ? "تحلیل تصویر ثابت" : "آماده دریافت تصویر"}
+        </span>
+        <span className="hud-pill" dir="ltr">
+          {det ? `${nfa(det.raw.elapsed_ms ?? 0)} ms` : "HUD READY"}
+        </span>
+      </div>
       <video ref={videoRef} muted playsInline style={{ display: mode === "live" ? "block" : "none" }} />
       {mode === "image" && imgUrl && <img src={imgUrl} alt="نمای تحلیل حریق" />}
       {mode === "idle" && (
@@ -828,6 +838,23 @@ export default function App() {
         })}
         {thinking && <div className="bubble ai">در حال تحلیل…</div>}
       </div>
+            <div className="prompt-chips">
+        {[
+          "تحلیل وضعیت فعلی صحنه",
+          "نوع خاموش‌کننده مناسب چیست؟",
+          "دستورالعمل تخلیه اضطراری",
+          "خلاصه وضعیت رخدادها"
+        ].map((q) => (
+          <button
+            key={q}
+            type="button"
+            className="btn sm"
+            onClick={() => setDraft(q)}
+          >
+            {q}
+          </button>
+        ))}
+      </div>
       <form onSubmit={(e) => { e.preventDefault(); void ask(); }}>
         <input type="text" placeholder="پیام خود را بنویسید…" value={draft} onChange={(e) => setDraft(e.target.value)} />
         <button className="btn primary" type="submit" disabled={thinking}>ارسال</button>
@@ -892,6 +919,8 @@ export default function App() {
 
   return (
     <div className="app" data-threat={level} dir="rtl">
+      <div className="ambient-orb orb-1" />
+      <div className="ambient-orb orb-2" />
       <div className="grid-bg" />
       <div className="vignette" />
       <header className="topbar">
@@ -913,7 +942,7 @@ export default function App() {
             }
           }}
         >
-          ??? ?? ?????? (PWA)
+          نصب اپلیکیشن موبایل (PWA)
         </button>
         <button
           type="button"
@@ -966,53 +995,56 @@ export default function App() {
       </div>
 
                   {showPwaHelp && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 90,
-            background: "rgba(2, 5, 12, 0.84)",
-            display: "grid",
-            placeItems: "center",
-            padding: 16
-          }}
-          onClick={() => setShowPwaHelp(false)}
-        >
-          <div
-            className="panel"
-            style={{ maxWidth: 460, width: "100%", background: "#091122" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2>??? PARSA Fire AI ??? ???? (PWA)</h2>
-            <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.8 }}>
-              ???? ??? ?????? ??? ???? ???? ???? (????? ? ???????) ????? ??? ?? ????? ????:
+        <div className="modal-backdrop" onClick={() => setShowPwaHelp(false)}>
+          <div className="panel modal-card" onClick={(e) => e.stopPropagation()}>
+            <h2>
+              <Icon n="cam" />
+              نصب PARSA Fire AI روی گوشی (PWA)
+            </h2>
+            <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.85, marginTop: 0 }}>
+              برای تبدیل صفحه وب به اپلیکیشن مستقل با آیکون اختصاصی روی صفحه اصلی گوشی، مراحل زیر را انجام دهید:
             </p>
             <div className="list" style={{ marginBottom: 14 }}>
               <div className="row">
+                <span className="tag ok">Android</span>
                 <div className="grow">
-                  <strong>??????? (?????? Chrome):</strong>
+                  <strong>مرورگر Google Chrome:</strong>
                   <div className="sub">
-                    ???? ??????? ???? ??? ???? (?) ?? ????? ? ?????{" "}
-                    <b>Add to Home screen / ??? ??????</b> ?? ?????? ????.
+                    منوی سه‌نقطه بالا سمت راست (⋮) را لمس کنید و گزینه{" "}
+                    <b>Add to Home screen / نصب برنامه</b> را بزنید.
                   </div>
                 </div>
               </div>
               <div className="row">
+                <span className="tag ok">iOS</span>
                 <div className="grow">
-                  <strong>????? ? ???? (?????? Safari):</strong>
+                  <strong>مرورگر Safari در آیفون و آیپد:</strong>
                   <div className="sub">
-                    ???? <b>Share (???? ? ??? ?? ?? ????)</b> ?? ????? ? ?????{" "}
-                    <b>Add to Home Screen</b> ?? ?????? ????.
+                    دکمه <b>Share (مربع و فلش رو به بالا)</b> در پایین صفحه را لمس کنید و{" "}
+                    <b>Add to Home Screen</b> را انتخاب کنید.
                   </div>
                 </div>
               </div>
             </div>
             <div className="toolbar" style={{ justifyContent: "space-between" }}>
-              <span dir="ltr" style={{ fontSize: 11, color: "var(--accent2)" }}>
-                {window.location.origin}
-              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span dir="ltr" style={{ fontSize: 12, color: "var(--accent2)", fontWeight: 600 }}>
+                  {window.location.origin}
+                </span>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(window.location.origin);
+                    setCopiedUrl(true);
+                    window.setTimeout(() => setCopiedUrl(false), 2000);
+                  }}
+                >
+                  {copiedUrl ? "کپی شد ✓" : "کپی لینک"}
+                </button>
+              </div>
               <button type="button" className="btn primary" onClick={() => setShowPwaHelp(false)}>
-                ????? ???
+                متوجه شدم
               </button>
             </div>
           </div>
