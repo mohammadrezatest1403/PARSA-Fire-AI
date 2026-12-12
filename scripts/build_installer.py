@@ -5,40 +5,41 @@ import subprocess
 import sys
 from pathlib import Path
 
-ISS_TEMPLATE = """[Setup]
-AppId={{8F4A9C21-5E7B-4D1A-9C3E-7A1B2C3D4E5F}}
-AppName=PARSA Fire AI
-AppVersion=1.0.0
-AppPublisher=PARSA AI Systems
-DefaultDirName={{autopf}}\\PARSA Fire AI
-DefaultGroupName=PARSA Fire AI
-AllowNoIcons=yes
-OutputDir=..\\release
-OutputBaseFilename=PARSA_Fire_AI_Setup_v1.0
-SetupIconFile=..\\assets\\parsa_fire.ico
-UninstallDisplayIcon={{app}}\\PARSA_AI.exe
-Compression=lzma2/max
-SolidCompression=yes
-WizardStyle=modern
-PrivilegesRequired=lowest
-
-[Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
-
-[Tasks]
-Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: "{{cm:AdditionalIcons}}"
-
-[Files]
-Source: "..\\release\\PARSA_AI_Windows\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-[Icons]
-Name: "{{group}}\\PARSA Fire AI"; Filename: "{{app}}\\PARSA_AI.exe"; IconFilename: "{{app}}\\parsa_fire.ico"
-Name: "{{group}}\\Uninstall PARSA Fire AI"; Filename: "{{uninstallexe}}"
-Name: "{{autodesktop}}\\PARSA Fire AI"; Filename: "{{app}}\\PARSA_AI.exe"; IconFilename: "{{app}}\\parsa_fire.ico"; Tasks: desktopicon
-
-[Run]
-Filename: "{{app}}\\PARSA_AI.exe"; Description: "{{cm:LaunchProgram,PARSA Fire AI}}"; Flags: nowait postinstall skipifsilent
-"""
+ISS_TEMPLATE = (
+    "[Setup]\n"
+    "AppId={{8F4A9C21-5E7B-4D1A-9C3E-7A1B2C3D4E5F}\n"
+    "AppName=PARSA Fire AI\n"
+    "AppVersion=1.0.0\n"
+    "AppPublisher=PARSA AI Systems\n"
+    "DefaultDirName={autopf}\\PARSA Fire AI\n"
+    "DefaultGroupName=PARSA Fire AI\n"
+    "AllowNoIcons=yes\n"
+    "OutputDir=..\\release\n"
+    "OutputBaseFilename=PARSA_Fire_AI_Setup_v1.0\n"
+    "SetupIconFile=..\\assets\\parsa_fire.ico\n"
+    "UninstallDisplayIcon={app}\\PARSA_AI.exe\n"
+    "Compression=lzma2/max\n"
+    "SolidCompression=yes\n"
+    "WizardStyle=modern\n"
+    "PrivilegesRequired=lowest\n\n"
+    "[Languages]\n"
+    'Name: "english"; MessagesFile: "compiler:Default.isl"\n\n'
+    "[Tasks]\n"
+    'Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; '
+    'GroupDescription: "{cm:AdditionalIcons}"\n\n'
+    "[Files]\n"
+    'Source: "..\\release\\PARSA_AI_Windows\\*"; DestDir: "{app}"; '
+    "Flags: ignoreversion recursesubdirs createallsubdirs\n\n"
+    "[Icons]\n"
+    'Name: "{group}\\PARSA Fire AI"; Filename: "{app}\\PARSA_AI.exe"; '
+    'IconFilename: "{app}\\parsa_fire.ico"\n'
+    'Name: "{group}\\Uninstall PARSA Fire AI"; Filename: "{uninstallexe}"\n'
+    'Name: "{autodesktop}\\PARSA Fire AI"; Filename: "{app}\\PARSA_AI.exe"; '
+    'IconFilename: "{app}\\parsa_fire.ico"; Tasks: desktopicon\n\n'
+    "[Run]\n"
+    'Filename: "{app}\\PARSA_AI.exe"; Description: "{cm:LaunchProgram,PARSA Fire AI}"; '
+    "Flags: nowait postinstall skipifsilent\n"
+)
 
 
 def _find_iscc() -> Path | None:
@@ -101,7 +102,7 @@ def build_setup_installer() -> Path:
         raise RuntimeError("Setup compilation finished, but output EXE was not found.")
 
     size_mb = round(setup_exe.stat().st_size / (1024 * 1024), 2)
-    print(f"\n[SUCCESS] Commercial Setup Installer Ready:")
+    print("\n[SUCCESS] Commercial Setup Installer Ready:")
     print(f"  File : {setup_exe.resolve()}")
     print(f"  Size : {size_mb} MB")
     return setup_exe
