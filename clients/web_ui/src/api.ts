@@ -52,7 +52,7 @@ export interface PackEditionStatus {
   edition: "free" | "pro";
 }
 
-export interface VisionQAModelOption {
+export interface FireModelOption {
   model_id: string;
   filename: string;
   tier: "free" | "pro";
@@ -60,40 +60,29 @@ export interface VisionQAModelOption {
   installed: boolean;
 }
 
-export interface DetectedObject {
+export interface FireDetectionItem {
   label_en: string;
   label_fa: string;
   confidence: number;
   bbox_xywh: number[];
+  zone_fa: string;
 }
 
-export interface VisionQAResponse {
+export interface FireDetectionResponse {
   pack_id: string;
-  question: string;
-  answer_fa: string;
+  alert_level: "safe" | "warning" | "critical";
+  alarm_triggered: boolean;
+  consecutive_alert_frames: number;
+  fire_count: number;
+  smoke_count: number;
+  status_title_fa: string;
+  advice_fa: string;
   image_width: number;
   image_height: number;
-  lighting_status: string;
-  color_tone_fa: string;
-  sharpness_status: string;
-  detected_objects: DetectedObject[];
+  detections: FireDetectionItem[];
   annotated_image_b64: string | null;
   inference_mode: string;
   selected_model_id: string | null;
-  elapsed_ms: number;
-}
-
-export interface ProVisionReport {
-  pack_id: string;
-  edition: string;
-  total_objects: number;
-  counts_by_label_fa: Record<string, number>;
-  average_confidence: number;
-  lighting_status: string;
-  resolution: string;
-  selected_model_id: string | null;
-  executive_summary_fa: string;
-  report_text_fa: string;
   elapsed_ms: number;
 }
 
@@ -105,12 +94,13 @@ export interface ChatTurn {
 export interface VisualSceneContext {
   image_width: number;
   image_height: number;
+  alert_level: string;
+  fire_count: number;
+  smoke_count: number;
   lighting_status: string;
-  color_tone_fa: string;
-  sharpness_status: string;
   inference_mode: string;
   selected_model_id: string | null;
-  detected_objects: DetectedObject[];
+  detected_objects: FireDetectionItem[];
 }
 
 export interface CopilotChatResponse {
@@ -151,9 +141,9 @@ export async function fetchEditions(): Promise<PackEditionStatus[]> {
   return res.json();
 }
 
-export async function fetchVisionQAModels(): Promise<VisionQAModelOption[]> {
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_vision_qa/models`);
-  if (!res.ok) throw new Error("خطا در دریافت لیست مدل‌های YOLO");
+export async function fetchFireModels(): Promise<FireModelOption[]> {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/models`);
+  if (!res.ok) throw new Error("خطا در دریافت لیست مدل‌های آتش‌سوزی");
   return res.json();
 }
 
@@ -172,48 +162,54 @@ export async function activateLicenseKey(
   return res.json();
 }
 
-export async function analyzeVisionQA(
+export async function detectFireImage(
   file: File,
-  question: string,
-  modelId: string = "auto"
-): Promise<VisionQAResponse> {
+  modelId: string = "auto",
+  confThreshold: number = 0.35
+): Promise<FireDetectionResponse> {
   const formData = new FormData();
   formData.append("image", file);
-  formData.append("question", question);
   formData.append("model_id", modelId);
+  formData.append("conf_threshold", String(confThreshold));
+  formData.append("include_annotated", "true");
 
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_vision_qa/analyze`, {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/detect`, {
     method: "POST",
     body: formData
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "خطا در تحلیل تصویر" }));
-    throw new Error(err.detail || "خطا در تحلیل تصویر");
+    const err = await res.json().catch(() => ({ detail: "خطا در پردازش تصویر" }));
+    throw new Error(err.detail || "خطا در پردازش تصویر");
   }
   return res.json();
 }
 
-export async function generateProVisionReport(
-  file: File | null,
-  question: string,
-  modelId: string = "auto"
-): Promise<ProVisionReport> {
+export async function detectFireLiveFrame(
+  blob: Blob,
+  modelId: string = "auto",
+  confThreshold: number = 0.35,
+  confirmFrames: number = 2
+): Promise<FireDetectionResponse> {
   const formData = new FormData();
-  if (file) {
-    formData.append("image", file);
-  }
-  formData.append("question", question);
+  formData.append("image", blob, "stream.jpg");
   formData.append("model_id", modelId);
+  formData.append("conf_threshold", String(confThreshold));
+  formData.append("confirm_frames", String(confirmFrames));
 
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_vision_qa/analyze-pro`, {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/detect-stream-frame`, {
     method: "POST",
     body: formData
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "این قابلیت مخصوص نسخه Pro است" }));
-    throw new Error(err.detail || "این قابلیت مخصوص نسخه Pro است");
+    throw new Error("خطا در پردازش فریم زنده");
   }
   return res.json();
+}
+
+export async function resetFireMonitor(): Promise<void> {
+  await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/reset-monitor`, {
+    method: "POST"
+  }).catch(() => {});
 }
 
 export async function sendCopilotMessage(
@@ -230,7 +226,7 @@ export async function sendCopilotMessage(
       visual_context: visualContext
     })
   });
-  if (!res.ok) throw new Error("خطا در ارتباط با دستیار بینایی");
+  if (!res.ok) throw new Error("خطا در ارتباط با دستیار ایمنی حریق");
   return res.json();
 }
 
