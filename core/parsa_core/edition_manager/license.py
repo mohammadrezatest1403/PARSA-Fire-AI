@@ -5,11 +5,11 @@ import hmac
 import secrets
 
 PACK_CODE_TO_ID: dict[str, str] = {
+    "FIRE": "pack_fire_smoke",
     "VQA": "pack_vision_qa",
     "ALL": "ALL",
 }
-PACK_ID_TO_CODE: dict[str, str] = {
-    "pack_fire_smoke": "FIRE",v: k for k, v in PACK_CODE_TO_ID.items()}
+PACK_ID_TO_CODE: dict[str, str] = {v: k for k, v in PACK_CODE_TO_ID.items()}
 
 
 def _sign_payload(payload: str, secret: str) -> str:
