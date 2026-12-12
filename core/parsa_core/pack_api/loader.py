@@ -49,7 +49,10 @@ class PackLoader:
                 self.model_manager.register(spec)
 
     def discover_packs(self) -> list[PackInterface]:
-        base_dir = getattr(self, "products_dir", None) or getattr(self, "_products_dir", Path("products"))
+        base_dir = (
+            getattr(self, "products_dir", None)
+            or getattr(self, "_products_dir", Path("products"))
+        )
         repo_root = str(Path(base_dir).resolve().parent)
         if repo_root not in sys.path:
             sys.path.insert(0, repo_root)

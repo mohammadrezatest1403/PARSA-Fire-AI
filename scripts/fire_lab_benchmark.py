@@ -32,7 +32,8 @@ def run_benchmark() -> None:
     latencies_ms.append((time.perf_counter() - t0) * 1000)
     ok1 = r1["alert_level"] == "critical" and r1["low_light_enhanced"] is True
     passed += int(ok1)
-    print(f"[{'PASS' if ok1 else 'FAIL'}] 1. Night Warehouse Fire + CLAHE : level={r1['alert_level']} ({r1['elapsed_ms']} ms)")
+    st1 = "PASS" if ok1 else "FAIL"
+    print(f"[{st1}] 1. Night Fire + CLAHE: {r1['alert_level']} ({r1['elapsed_ms']} ms)")
 
     # Test 2: Early smoldering smoke before flames appear
     t0 = time.perf_counter()
@@ -40,7 +41,8 @@ def run_benchmark() -> None:
     latencies_ms.append((time.perf_counter() - t0) * 1000)
     ok2 = r2["alert_level"] == "warning" and r2["smoke_count"] >= 1
     passed += int(ok2)
-    print(f"[{'PASS' if ok2 else 'FAIL'}] 2. Early Electrical Smoke       : level={r2['alert_level']} ({r2['elapsed_ms']} ms)")
+    st2 = "PASS" if ok2 else "FAIL"
+    print(f"[{st2}] 2. Early Smoke: {r2['alert_level']} ({r2['elapsed_ms']} ms)")
 
     # Test 3: Static orange lamp trap over 3 stream frames (must reject false alarm)
     client.post("/api/v1/packs/pack_fire_smoke/reset-monitor")
@@ -54,7 +56,9 @@ def run_benchmark() -> None:
         latencies_ms.append((time.perf_counter() - t0) * 1000)
     ok3 = r3.get("alert_level") == "safe" and r3.get("false_alarm_filtered_count", 0) >= 1
     passed += int(ok3)
-    print(f"[{'PASS' if ok3 else 'FAIL'}] 3. Static Light Trap Rejection  : level={r3.get('alert_level')} (filtered={r3.get('false_alarm_filtered_count')})")
+    st3 = "PASS" if ok3 else "FAIL"
+    blk = r3.get("false_alarm_filtered_count")
+    print(f"[{st3}] 3. Light Trap Filter: {r3.get('alert_level')} (blocked={blk})")
 
     # Test 4: Safe baseline room
     t0 = time.perf_counter()
@@ -62,7 +66,8 @@ def run_benchmark() -> None:
     latencies_ms.append((time.perf_counter() - t0) * 1000)
     ok4 = r4["alert_level"] == "safe" and r4["fire_count"] == 0 and r4["smoke_count"] == 0
     passed += int(ok4)
-    print(f"[{'PASS' if ok4 else 'FAIL'}] 4. Safe Room Baseline           : level={r4['alert_level']} ({r4['elapsed_ms']} ms)")
+    st4 = "PASS" if ok4 else "FAIL"
+    print(f"[{st4}] 4. Safe Room: {r4['alert_level']} ({r4['elapsed_ms']} ms)")
 
     avg_ms = round(sum(latencies_ms) / len(latencies_ms), 2)
     fps = round(1000.0 / max(1.0, avg_ms), 1)

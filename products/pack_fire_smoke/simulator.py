@@ -60,7 +60,16 @@ def generate_lab_frame_bgr(
         rx = 52 + (step % 4) * 6
         ry = 44 + (step % 3) * 5
         cv2.ellipse(frame, (320, cy), (rx, ry), 0, 0, 360, (186, 186, 190), -1)
-        cv2.ellipse(frame, (335, max(45, cy - 28)), (rx - 10, ry - 8), 0, 0, 360, (198, 198, 202), -1)
+        cv2.ellipse(
+            frame,
+            (335, max(45, cy - 28)),
+            (rx - 10, ry - 8),
+            0,
+            0,
+            360,
+            (198, 198, 202),
+            -1,
+        )
         return frame
 
     if scenario == "false_alarm_lamp":

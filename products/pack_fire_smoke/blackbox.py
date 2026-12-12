@@ -375,7 +375,8 @@ class IncidentBlackboxManager:
                 <div style="border:1px solid #94a3b8;border-radius:10px;
                             padding:16px;margin-bottom:18px;page-break-inside:avoid;">
                   <div style="display:flex;justify-content:space-between;align-items:center;
-                              border-bottom:1px solid #e2e8f0;padding-bottom:8px;margin-bottom:10px;">
+                              border-bottom:1px solid #e2e8f0;
+                              padding-bottom:8px;margin-bottom:10px;">
                     <strong>شناسه پرونده: {html.escape(inc.incident_id)}</strong>
                     <span style="background:{badge_bg};color:#fff;padding:3px 10px;
                                  border-radius:6px;font-size:13px;">
