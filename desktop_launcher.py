@@ -213,6 +213,17 @@ def main() -> None:
     import tkinter as tk
 
     root = tk.Tk()
+    try:
+        from pathlib import Path as _P
+        for _cand in (
+            _P(sys.executable).parent / "parsa_fire.ico",
+            _P("assets/parsa_fire.ico"),
+        ):
+            if _cand.is_file():
+                root.iconbitmap(str(_cand))
+                break
+    except Exception:
+        pass
     root.title("PARSA AI v1.0 - کنترل پنل")
     root.geometry("420x300")
     root.resizable(False, False)

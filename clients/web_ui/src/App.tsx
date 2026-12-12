@@ -209,6 +209,60 @@ function Gauge({ label, unit, value }: { label: string; unit: string; value: num
         <text className="u" x="50" y="66" textAnchor="middle">{unit}</text>
       </svg>
       <span>{label}</span>
+
+      {showPwaHelp && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 90,
+            background: "rgba(2, 5, 12, 0.84)",
+            display: "grid",
+            placeItems: "center",
+            padding: 16
+          }}
+          onClick={() => setShowPwaHelp(false)}
+        >
+          <div
+            className="panel"
+            style={{ maxWidth: 460, width: "100%", background: "#091122" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2>??? PARSA Fire AI ??? ???? (PWA)</h2>
+            <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.8 }}>
+              ???? ??? ?????? ??? ???? ???? ???? (????? ? ???????) ????? ??? ?? ????? ????:
+            </p>
+            <div className="list" style={{ marginBottom: 14 }}>
+              <div className="row">
+                <div className="grow">
+                  <strong>??????? (?????? Chrome):</strong>
+                  <div className="sub">
+                    ???? ??????? ???? ??? ???? (?) ?? ????? ? ?????{" "}
+                    <b>Add to Home screen / ??? ??????</b> ?? ?????? ????.
+                  </div>
+                </div>
+              </div>
+              <div className="row">
+                <div className="grow">
+                  <strong>????? ? ???? (?????? Safari):</strong>
+                  <div className="sub">
+                    ???? <b>Share (???? ? ??? ?? ?? ????)</b> ?? ????? ? ?????{" "}
+                    <b>Add to Home Screen</b> ?? ?????? ????.
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="toolbar" style={{ justifyContent: "space-between" }}>
+              <span dir="ltr" style={{ fontSize: 11, color: "var(--accent2)" }}>
+                {window.location.origin}
+              </span>
+              <button type="button" className="btn primary" onClick={() => setShowPwaHelp(false)}>
+                ????? ???
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -224,6 +278,8 @@ export default function App() {
   const [feed, setFeed] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [sirenEnabled, setSirenEnabled] = useState(true);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [showPwaHelp, setShowPwaHelp] = useState(false);
 
   const [models, setModels] = useState<FireModelOption[]>([]);
   const [model, setModel] = useState("auto");
@@ -266,6 +322,12 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = "fa";
     document.documentElement.dir = "rtl";
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);
   useEffect(() => {
     document.documentElement.dataset.threat = level;
@@ -893,6 +955,21 @@ export default function App() {
         <div className="spacer" />
         <button
           type="button"
+          className="btn sm primary"
+          onClick={async () => {
+            if (installPrompt) {
+              installPrompt.prompt();
+              await installPrompt.userChoice.catch(() => {});
+              setInstallPrompt(null);
+            } else {
+              setShowPwaHelp(true);
+            }
+          }}
+        >
+          ??? ???????? ?????? (PWA)
+        </button>
+        <button
+          type="button"
           className={`btn sm ${sirenEnabled ? "primary" : ""}`}
           onClick={() => {
             const next = !sirenEnabled;
@@ -925,6 +1002,60 @@ export default function App() {
           {tab === "system" && systemView}
         </main>
       </div>
+
+      {showPwaHelp && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 90,
+            background: "rgba(2, 5, 12, 0.84)",
+            display: "grid",
+            placeItems: "center",
+            padding: 16
+          }}
+          onClick={() => setShowPwaHelp(false)}
+        >
+          <div
+            className="panel"
+            style={{ maxWidth: 460, width: "100%", background: "#091122" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2>??? PARSA Fire AI ??? ???? (PWA)</h2>
+            <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.8 }}>
+              ???? ??? ?????? ??? ???? ???? ???? (????? ? ???????) ????? ??? ?? ????? ????:
+            </p>
+            <div className="list" style={{ marginBottom: 14 }}>
+              <div className="row">
+                <div className="grow">
+                  <strong>??????? (?????? Chrome):</strong>
+                  <div className="sub">
+                    ???? ??????? ???? ??? ???? (?) ?? ????? ? ?????{" "}
+                    <b>Add to Home screen / ??? ??????</b> ?? ?????? ????.
+                  </div>
+                </div>
+              </div>
+              <div className="row">
+                <div className="grow">
+                  <strong>????? ? ???? (?????? Safari):</strong>
+                  <div className="sub">
+                    ???? <b>Share (???? ? ??? ?? ?? ????)</b> ?? ????? ? ?????{" "}
+                    <b>Add to Home Screen</b> ?? ?????? ????.
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="toolbar" style={{ justifyContent: "space-between" }}>
+              <span dir="ltr" style={{ fontSize: 11, color: "var(--accent2)" }}>
+                {window.location.origin}
+              </span>
+              <button type="button" className="btn primary" onClick={() => setShowPwaHelp(false)}>
+                ????? ???
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

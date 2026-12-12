@@ -1,13 +1,13 @@
-{
-  "name": "PARSA AI | هوش مصنوعی بینایی",
-  "short_name": "PARSA AI",
-  "description": "پلتفرم هوش مصنوعی بینایی فارسی قابل اجرا روی دسکتاپ، اندروید و iOS",
+﻿{
+  "name": "PARSA Fire AI — سامانه هوشمند اعلام حریق",
+  "short_name": "PARSA Fire",
+  "description": "مرکز فرماندهی آفلاین تشخیص زودهنگام آتش‌سوزی و دود",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#070b14",
-  "theme_color": "#070b14",
+  "orientation": "any",
+  "background_color": "#03060c",
+  "theme_color": "#080d1a",
   "dir": "rtl",
   "lang": "fa",
   "icons": [

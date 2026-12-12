@@ -81,6 +81,8 @@ def build_windows_exe() -> Path:
         "--clean",
         "--onedir",
         "--noconsole",
+        "--icon",
+        "assets/parsa_fire.ico",
         "--name",
         "PARSA_AI",
         "--distpath",
@@ -100,6 +102,8 @@ def build_windows_exe() -> Path:
 
     time.sleep(0.5)
     _move_with_retry(built_dir, exe_bundle_dir)
+    if Path("assets/parsa_fire.ico").is_file():
+        shutil.copy2("assets/parsa_fire.ico", exe_bundle_dir / "parsa_fire.ico")
 
     local_models = Path("models")
     if local_models.is_dir():
