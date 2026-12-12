@@ -73,8 +73,12 @@ def _detect_builtin_flame_smoke(
     ).astype(np.uint8) * 255
 
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    flame_mask = cv2.morphologyEx(flame_mask, cv2.MORPH_OPEN, kernel)
-    flame_mask = cv2.morphologyEx(flame_mask, cv2.MORPH_DILATE, kernel)
+    flame_mask = np.asarray(
+        cv2.morphologyEx(flame_mask, cv2.MORPH_OPEN, kernel), dtype=np.uint8
+    )
+    flame_mask = np.asarray(
+        cv2.morphologyEx(flame_mask, cv2.MORPH_DILATE, kernel), dtype=np.uint8
+    )
 
     contours, _ = cv2.findContours(flame_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     min_area = max(64.0, (w * h) * 0.0025)
@@ -104,7 +108,9 @@ def _detect_builtin_flame_smoke(
 
     if results:
         smoke_mask = ((sat <= 45) & (val >= 135) & (val <= 225)).astype(np.uint8) * 255
-        smoke_mask = cv2.morphologyEx(smoke_mask, cv2.MORPH_OPEN, kernel)
+        smoke_mask = np.asarray(
+            cv2.morphologyEx(smoke_mask, cv2.MORPH_OPEN, kernel), dtype=np.uint8
+        )
         s_contours, _ = cv2.findContours(smoke_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for cnt in s_contours:
             area = cv2.contourArea(cnt)
