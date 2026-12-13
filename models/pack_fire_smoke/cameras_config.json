@@ -1,0 +1,30 @@
+[
+  {
+    "camera_id": "cam-main",
+    "name_fa": "دوربین اصلی",
+    "location_fa": "محوطه مرکزی",
+    "source_type": "browser_cam",
+    "stream_url": "",
+    "enabled": true,
+    "zones": [
+      {
+        "zone_id": "z-panel",
+        "name_fa": "تابلو برق اصلی",
+        "zone_type": "critical",
+        "x_pct": 0.3,
+        "y_pct": 0.3,
+        "w_pct": 0.4,
+        "h_pct": 0.4
+      }
+    ]
+  },
+  {
+    "camera_id": "cam-warehouse-1",
+    "name_fa": "دوربین انبار ۱",
+    "location_fa": "سالن مواد اولیه",
+    "source_type": "rtsp",
+    "stream_url": "C:\\Users\\CommandNest\\AppData\\Local\\Temp\\pytest-of-CommandNest\\pytest-40\\test_multicam_registration_and0\\warehouse_cam.avi",
+    "enabled": true,
+    "zones": []
+  }
+]

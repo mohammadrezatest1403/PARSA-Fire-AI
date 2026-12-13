@@ -1,0 +1,8 @@
+{
+  "webhook_url": "",
+  "telegram_bot_token": "",
+  "telegram_chat_id": "",
+  "iot_relay_url": "",
+  "enable_spatial_voice": true,
+  "min_alert_level": "warning"
+}

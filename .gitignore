@@ -1,39 +1,23 @@
-# Python & Virtual Environment
+﻿# Python & Virtual Environment
 .venv/
+venv/
 __pycache__/
 *.py[cod]
-*$py.class
 *.egg-info/
-dist/
-build/
-
-# Testing & Linters
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.coverage
 
-# Environment & Secrets
-.env
-.env.*
-
-# Database & AI Models
-*.db
-*.sqlite
-*.sqlite3
-models/
-*.onnx
-*.gguf
-*.pt
-
-# Frontend
+# Frontend Node & Build
 clients/web_ui/node_modules/
 clients/web_ui/dist/
 
-# OS & Editors
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
+# PyInstaller, Installers & Runtime Data
+build/
+dist/
 release/
 *.spec
+*.db
+*.sqlite3
+.bench_tmp/
+test_samples/
