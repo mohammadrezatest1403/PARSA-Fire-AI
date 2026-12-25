@@ -21,3 +21,10 @@ release/
 *.sqlite3
 .bench_tmp/
 test_samples/
+
+models/**/blackbox/
+models/**/alerts_config.json
+models/**/cameras_config.json
+models/pack_vision_qa/
+project-structure.txt
+*.avi
