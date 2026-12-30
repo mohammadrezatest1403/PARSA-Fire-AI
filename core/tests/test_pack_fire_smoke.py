@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 from parsa_core.app import create_app
+from products.pack_fire_smoke.alerts import AlertDispatchConfig
 
 
 def _make_safe_room_png() -> bytes:
@@ -83,9 +84,7 @@ def test_fire_live_stream_multi_frame_confirmation() -> None:
 def test_alert_config_endpoint_never_returns_credentials() -> None:
     client = TestClient(create_app())
     pack = client.app.state.pack_loader.get_pack("pack_fire_smoke")
-    pack._alerts._config = __import__(
-        "products.pack_fire_smoke.alerts", fromlist=["AlertDispatchConfig"]
-    ).AlertDispatchConfig(
+    pack._alerts._config = AlertDispatchConfig(
         webhook_url="https://hooks.example.invalid/private-secret",
         telegram_bot_token="123456:TOP-SECRET-TOKEN",
         telegram_chat_id="987654",
