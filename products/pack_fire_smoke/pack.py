@@ -246,8 +246,7 @@ class FireSmokePack(PackInterface):
                 raise HTTPException(
                     status_code=404,
                     detail=(
-                        f"???? ??? '{spec.filename}' ?? ???? "
-                        "models/pack_fire_smoke ??? ???? ???."
+                        f"مدل موردنظر '{spec.filename}' در مسیر models/pack_fire_smoke یافت نشد."
                     ),
                 )
             return spec
