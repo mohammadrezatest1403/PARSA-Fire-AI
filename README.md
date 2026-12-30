@@ -37,7 +37,7 @@
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r core/requirements.txt
+pip install -e ".[dev]"
 uvicorn parsa_core.app:create_app --factory --host 0.0.0.0 --port 8765
 ```
 
