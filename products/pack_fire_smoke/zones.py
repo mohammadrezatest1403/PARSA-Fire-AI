@@ -124,10 +124,11 @@ class ZoneAndCameraManager:
 
         self._cameras = loaded
 
-    def _save(self) -> None:
-        """Atomically replace the camera registry to avoid partial JSON writes."""
+    def _save(self, cameras: dict[str, CameraChannel] | None = None) -> None:
+        """Atomically persist a camera registry snapshot without partial JSON writes."""
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = [cam.model_dump() for cam in self._cameras.values()]
+        registry = self._cameras if cameras is None else cameras
+        payload = [cam.model_dump() for cam in registry.values()]
         serialized = json.dumps(payload, ensure_ascii=False, indent=2)
         temp_path: Path | None = None
         try:
@@ -149,7 +150,7 @@ class ZoneAndCameraManager:
                 temp_path.unlink(missing_ok=True)
 
     def list_cameras(self) -> list[CameraChannel]:
-        return list(self._cameras.values())
+        return [cam.model_copy(deep=True) for cam in self._cameras.values()]
 
     def get_camera(self, camera_id: str) -> CameraChannel:
         cam = self._cameras.get(camera_id)
@@ -160,29 +161,41 @@ class ZoneAndCameraManager:
                 location_fa="محوطه پایش",
                 source_type="browser_cam",
             )
-        return cam
+        return cam.model_copy(deep=True)
 
     def upsert_camera(self, cam: CameraChannel) -> CameraChannel:
-        existing = self._cameras.get(cam.camera_id)
-        if existing and not cam.zones:
-            cam.zones = existing.zones
-        self._cameras[cam.camera_id] = cam
-        self._save()
-        return cam
+        candidate = {key: value.model_copy(deep=True) for key, value in self._cameras.items()}
+        updated = cam.model_copy(deep=True)
+        existing = candidate.get(updated.camera_id)
+        if existing and not updated.zones:
+            updated.zones = existing.zones
+        candidate[updated.camera_id] = updated
+        self._save(candidate)
+        self._cameras = candidate
+        return updated.model_copy(deep=True)
 
     def delete_camera(self, camera_id: str) -> bool:
         if camera_id == DEFAULT_CAMERA_ID or camera_id not in self._cameras:
             return False
-        del self._cameras[camera_id]
-        self._save()
+        candidate = {key: value.model_copy(deep=True) for key, value in self._cameras.items()}
+        del candidate[camera_id]
+        self._save(candidate)
+        self._cameras = candidate
         return True
 
     def set_camera_zones(self, camera_id: str, zones: list[RoiZone]) -> CameraChannel:
-        cam = self.get_camera(camera_id)
-        cam.zones = zones
-        self._cameras[camera_id] = cam
-        self._save()
-        return cam
+        candidate = {key: value.model_copy(deep=True) for key, value in self._cameras.items()}
+        cam = candidate.get(camera_id) or CameraChannel(
+            camera_id=camera_id,
+            name_fa=camera_id,
+            location_fa="محوطه پایش",
+            source_type="browser_cam",
+        )
+        cam.zones = [zone.model_copy(deep=True) for zone in zones]
+        candidate[camera_id] = cam
+        self._save(candidate)
+        self._cameras = candidate
+        return cam.model_copy(deep=True)
 
     def filter_detections_by_zones(
         self,
