@@ -128,7 +128,13 @@ class SmartAlertDispatcher:
                 code = getattr(resp, "status", 200)
             self._append_log(channel, "sent", f"{label} با موفقیت ارسال شد (HTTP {code})")
         except Exception as exc:
-            self._append_log(channel, "error", f"خطا در ارسال {label}: {exc}")
+            # Network exceptions may include full request URLs (including Telegram bot tokens
+            # or secret query parameters). Keep diagnostics useful without leaking credentials.
+            self._append_log(
+                channel,
+                "error",
+                f"خطا در ارسال {label} ({type(exc).__name__})",
+            )
 
     def dispatch_if_needed(
         self,
