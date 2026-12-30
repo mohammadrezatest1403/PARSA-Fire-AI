@@ -435,14 +435,34 @@ export default function App() {
   };
 
   const reset = async () => {
-    try { await resetFireMonitor("cam-main"); } catch { /* ignore */ }
-    setDet(null);
-    log("پایشگر بازنشانی شد");
+    try {
+      await resetFireMonitor("cam-main");
+      setDet(null);
+      log("پایشگر بازنشانی شد");
+    } catch (error) {
+      log(error instanceof Error ? error.message : "بازنشانی پایشگر ناموفق بود");
+    }
   };
 
   /* incidents */
-  const ack = async (id: string) => { try { await acknowledgeIncidentById(id); } catch { /* */ } void loadIncidents(); };
-  const del = async (id: string) => { try { await deleteIncidentById(id); } catch { /* */ } void loadIncidents(); };
+  const ack = async (id: string) => {
+    try {
+      await acknowledgeIncidentById(id);
+      log("حادثه تأیید شد");
+      await loadIncidents();
+    } catch (error) {
+      log(error instanceof Error ? error.message : "تأیید حادثه ناموفق بود");
+    }
+  };
+  const del = async (id: string) => {
+    try {
+      await deleteIncidentById(id);
+      log("حادثه حذف شد");
+      await loadIncidents();
+    } catch (error) {
+      log(error instanceof Error ? error.message : "حذف حادثه ناموفق بود");
+    }
+  };
 
   /* cameras */
   const addCam = async () => {
