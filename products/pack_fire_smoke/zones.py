@@ -1,6 +1,8 @@
 ﻿"""Multi-camera registry, RTSP/HTTP frame grabber, and ROI zone filtering."""
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -102,24 +104,49 @@ class ZoneAndCameraManager:
             self._save()
 
     def _load(self) -> None:
+        """Load camera configuration without silently discarding malformed data."""
         if not self.storage_path.is_file():
             return
+
         try:
             raw = json.loads(self.storage_path.read_text(encoding="utf-8"))
-            if isinstance(raw, list):
-                for item in raw:
-                    cam = CameraChannel.model_validate(item)
-                    self._cameras[cam.camera_id] = cam
-        except Exception:
-            self._cameras = {}
+            if not isinstance(raw, list):
+                raise ValueError("the top-level JSON value must be a list")
+            loaded: dict[str, CameraChannel] = {}
+            for item in raw:
+                cam = CameraChannel.model_validate(item)
+                loaded[cam.camera_id] = cam
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            raise ValueError(
+                f"Camera configuration '{self.storage_path}' is invalid; "
+                "the original file was preserved. Repair or restore it before startup."
+            ) from exc
+
+        self._cameras = loaded
 
     def _save(self) -> None:
+        """Atomically replace the camera registry to avoid partial JSON writes."""
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
         payload = [cam.model_dump() for cam in self._cameras.values()]
-        self.storage_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.storage_path.parent,
+                prefix=f".{self.storage_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+                temp_file.write(serialized)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+            os.replace(temp_path, self.storage_path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
     def list_cameras(self) -> list[CameraChannel]:
         return list(self._cameras.values())
