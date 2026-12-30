@@ -421,9 +421,19 @@ class FireSmokePack(PackInterface):
                 for spec in self.model_requirements
             ]
 
-        @router.get("/alerts/config", response_model=AlertDispatchConfig)
-        async def get_alerts_config() -> AlertDispatchConfig:
-            return self._alerts.get_config()
+        @router.get("/alerts/config")
+        async def get_alerts_config() -> dict[str, object]:
+            """Expose alert configuration status without returning credentials or endpoints."""
+            cfg = self._alerts.get_config()
+            return {
+                "webhook_configured": bool(cfg.webhook_url.strip()),
+                "telegram_configured": bool(
+                    cfg.telegram_bot_token.strip() and cfg.telegram_chat_id.strip()
+                ),
+                "iot_relay_configured": bool(cfg.iot_relay_url.strip()),
+                "enable_spatial_voice": cfg.enable_spatial_voice,
+                "min_alert_level": cfg.min_alert_level,
+            }
 
         @router.put("/alerts/config", response_model=AlertDispatchConfig)
         async def update_alerts_config(cfg: AlertDispatchConfig) -> AlertDispatchConfig:
