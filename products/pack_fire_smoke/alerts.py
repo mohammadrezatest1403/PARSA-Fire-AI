@@ -1,6 +1,8 @@
 ﻿"""Spatial bilingual voice alerts, Webhook/Telegram notifications, and IoT relay dispatcher."""
 
 import json
+import os
+import tempfile
 import threading
 import urllib.request
 from collections import deque
@@ -60,25 +62,45 @@ class SmartAlertDispatcher:
         self._load()
 
     def _load(self) -> None:
+        """Load alert settings without silently replacing an invalid file with defaults."""
         if not self.config_path.is_file():
             return
         try:
             raw = json.loads(self.config_path.read_text(encoding="utf-8"))
             self._config = AlertDispatchConfig.model_validate(raw)
-        except Exception:
-            self._config = AlertDispatchConfig()
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            raise ValueError(
+                f"Alert configuration '{self.config_path}' is invalid; "
+                "the original file was preserved. Repair or restore it before startup."
+            ) from exc
 
     def get_config(self) -> AlertDispatchConfig:
-        return self._config
+        return self._config.model_copy(deep=True)
 
     def update_config(self, cfg: AlertDispatchConfig) -> AlertDispatchConfig:
-        self._config = cfg
+        """Persist new settings atomically, then publish them to active dispatchers."""
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_text(
-            json.dumps(cfg.model_dump(), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        return self._config
+        serialized = json.dumps(cfg.model_dump(), ensure_ascii=False, indent=2)
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.config_path.parent,
+                prefix=f".{self.config_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+                temp_file.write(serialized)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+            os.replace(temp_path, self.config_path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+        self._config = cfg.model_copy(deep=True)
+        return self.get_config()
 
     def list_logs(self) -> list[AlertDispatchLog]:
         return list(self._logs)
