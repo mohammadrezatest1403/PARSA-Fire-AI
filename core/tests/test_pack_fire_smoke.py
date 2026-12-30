@@ -78,3 +78,34 @@ def test_fire_live_stream_multi_frame_confirmation() -> None:
     ).json()
     assert f2["alarm_triggered"] is True
     assert f2["consecutive_alert_frames"] == 2
+
+
+def test_alert_config_endpoint_never_returns_credentials() -> None:
+    client = TestClient(create_app())
+    pack = client.app.state.pack_loader.get_pack("pack_fire_smoke")
+    pack._alerts._config = __import__(
+        "products.pack_fire_smoke.alerts", fromlist=["AlertDispatchConfig"]
+    ).AlertDispatchConfig(
+        webhook_url="https://hooks.example.invalid/private-secret",
+        telegram_bot_token="123456:TOP-SECRET-TOKEN",
+        telegram_chat_id="987654",
+        iot_relay_url="http://192.168.1.20/relay?key=private",
+        enable_spatial_voice=False,
+        min_alert_level="warning",
+    )
+
+    response = client.get("/api/v1/packs/pack_fire_smoke/alerts/config")
+
+    assert response.status_code == 200
+    body = response.json()
+    serialized = response.text
+    assert body == {
+        "webhook_configured": True,
+        "telegram_configured": True,
+        "iot_relay_configured": True,
+        "enable_spatial_voice": False,
+        "min_alert_level": "warning",
+    }
+    assert "TOP-SECRET-TOKEN" not in serialized
+    assert "private-secret" not in serialized
+    assert "192.168.1.20" not in serialized
