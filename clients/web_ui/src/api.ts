@@ -250,17 +250,25 @@ export async function fetchIncidents(): Promise<IncidentRecord[]> {
 }
 
 export async function acknowledgeIncidentById(incidentId: string): Promise<void> {
-  await fetch(
+  const res = await fetch(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/incidents/${encodeURIComponent(incidentId)}/ack`,
     { method: "POST" }
   );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "امکان تأیید حادثه وجود ندارد" }));
+    throw new Error(err.detail || "خطا در تأیید حادثه");
+  }
 }
 
 export async function deleteIncidentById(incidentId: string): Promise<void> {
-  await fetch(
+  const res = await fetch(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/incidents/${encodeURIComponent(incidentId)}`,
     { method: "DELETE" }
   );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "امکان حذف حادثه وجود ندارد" }));
+    throw new Error(err.detail || "خطا در حذف حادثه");
+  }
 }
 
 export function getIncidentSnapshotUrl(incidentId: string): string {
@@ -368,10 +376,14 @@ export async function detectFireLiveFrame(
 export async function resetFireMonitor(cameraId: string = "cam-main"): Promise<void> {
   const formData = new FormData();
   formData.append("camera_id", cameraId);
-  await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/reset-monitor`, {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/reset-monitor`, {
     method: "POST",
     body: formData
-  }).catch(() => {});
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "امکان بازنشانی پایش وجود ندارد" }));
+    throw new Error(err.detail || "خطا در بازنشانی پایش");
+  }
 }
 
 export async function sendCopilotMessage(
@@ -419,12 +431,19 @@ export async function runLabSimulation(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/simulate/${encodeURIComponent(scenario)}`,
     { method: "POST" }
   );
-  if (!res.ok) throw new Error("??? ?? ????? ??????? ??????????");
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "خطا در اجرای سناریوی آزمایشگاهی" }));
+    throw new Error(err.detail || "خطا در اجرای سناریوی آزمایشگاهی");
+  }
   return res.json();
 }
 
 export async function triggerAlertTestPulse(): Promise<void> {
-  await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/alerts/test`, {
+  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/alerts/test`, {
     method: "POST"
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "امکان اجرای تست هشدار وجود ندارد" }));
+    throw new Error(err.detail || "خطا در اجرای تست هشدار");
+  }
 }
