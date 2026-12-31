@@ -12,6 +12,10 @@ from parsa_core.edition_manager import generate_license_key
 
 def main() -> None:
     secret = os.environ.get("PARSA_LICENSE_SECRET", settings.license_secret)
+    if not secret:
+        raise SystemExit(
+            "ERROR: Set PARSA_LICENSE_SECRET before generating customer licenses."
+        )
     key = generate_license_key(pack_id="pack_fire_smoke", secret=secret)
     print("\n=== PARSA FIRE AI - COMMERCIAL PRO LICENSE ===")
     print("Product Pack : pack_fire_smoke")
