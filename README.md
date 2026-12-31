@@ -34,14 +34,13 @@
 ### روش ۲: اجرا از سورس‌کد (ویژه توسعه‌دهندگان)
 
 #### ۱. راه‌اندازی هسته بک‌اند (Python 3.12+)
-```bash
+```powershell
 python -m venv .venv
 .venv\Scripts\activate
 pip install -e ".[dev]"
-uvicorn parsa_core.app:create_app --factory --host 0.0.0.0 --port 8765
 ```
 
-#### ۳. تنظیم امن کلیدهای محیطی
+#### ۲. تنظیم امن کلیدهای محیطی
 
 پیش از اجرای تجاری، دو مقدار مستقل و تصادفی برای کلید مدیر و امضای لایسنس تنظیم کنید. نمونهٔ زیر برای همان نشست PowerShell کلیدهای تصادفی می‌سازد:
 
@@ -52,8 +51,14 @@ $env:PARSA_LICENSE_SECRET = python -c "import secrets; print(secrets.token_urlsa
 
 برای صدور و فعال‌سازی لایسنس، مقدار `PARSA_LICENSE_SECRET` باید در ابزار صدور و نصب مشتری یکسان باشد. این مقادیر را در Git، فایل‌های عمومی، اسکرین‌شات یا گزارش خطا قرار ندهید. اگر کلیدها تنظیم نشده باشند، عملیات مدیریتی و فعال‌سازی لایسنس عمداً با خطای پیکربندی متوقف می‌شوند.
 
-#### ۲. بیلد رابط کاربری (React + Vite)
-```bash
+سپس هسته را اجرا کنید:
+
+```powershell
+uvicorn parsa_core.app:create_app --factory --host 0.0.0.0 --port 8765
+```
+
+#### ۳. بیلد رابط کاربری (React + Vite)
+```powershell
 cd clients/web_ui
 npm install
 npm run build
