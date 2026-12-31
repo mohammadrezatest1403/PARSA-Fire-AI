@@ -155,7 +155,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
-        allow_credentials=True,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -238,6 +238,11 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     )
     async def activate_license(payload: LicenseActivateRequest) -> list[PackEditionStatus]:
         pack_ids = [meta.pack_id for meta in pack_loader.list_metadata()]
+        if not cfg.license_secret:
+            raise HTTPException(
+                status_code=503,
+                detail="لایسنس سرور پیکربندی نشده است؛ متغیر PARSA_LICENSE_SECRET را تنظیم کنید.",
+            )
         try:
             return edition_manager.activate_license(
                 license_key=payload.license_key,
@@ -253,6 +258,11 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         payload: EditionUpdateRequest,
         x_admin_key: Annotated[str | None, Header()] = None,
     ) -> PackEditionStatus:
+        if not cfg.admin_api_key:
+            raise HTTPException(
+                status_code=503,
+                detail="کلید مدیر پیکربندی نشده است؛ متغیر PARSA_ADMIN_API_KEY را تنظیم کنید.",
+            )
         if not x_admin_key or not secrets.compare_digest(x_admin_key, cfg.admin_api_key):
             raise HTTPException(
                 status_code=401,
