@@ -12,6 +12,8 @@ PACK_ID_TO_CODE: dict[str, str] = {v: k for k, v in PACK_CODE_TO_ID.items()}
 
 
 def _sign_payload(payload: str, secret: str) -> str:
+    if not secret.strip():
+        raise ValueError("License signing secret must not be empty.")
     digest = hmac.new(
         secret.encode("utf-8"),
         payload.encode("utf-8"),
