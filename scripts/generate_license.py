@@ -20,6 +20,8 @@ def main() -> None:
         help="Master signing secret (defaults to PARSA_LICENSE_SECRET)",
     )
     args = parser.parse_args()
+    if not args.secret:
+        parser.error("Set PARSA_LICENSE_SECRET or pass --secret explicitly.")
 
     key = generate_license_key(pack_id=args.pack, secret=args.secret)
     print("==========================================")
