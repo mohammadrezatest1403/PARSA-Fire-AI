@@ -31,3 +31,10 @@ def test_customer_license_activation_unlocks_fire_pro(tmp_path: Path) -> None:
     editions = act.json()
     assert editions[0]["pack_id"] == "pack_fire_smoke"
     assert editions[0]["edition"] == "pro"
+
+
+def test_retired_vision_qa_pack_is_not_licensable() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="Unsupported pack_id"):
+        generate_license_key(pack_id="pack_vision_qa", secret="test-fire-secret")
