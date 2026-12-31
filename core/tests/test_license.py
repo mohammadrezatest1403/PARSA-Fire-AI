@@ -38,3 +38,17 @@ def test_retired_vision_qa_pack_is_not_licensable() -> None:
 
     with pytest.raises(ValueError, match="Unsupported pack_id"):
         generate_license_key(pack_id="pack_vision_qa", secret="test-fire-secret")
+
+
+def test_license_activation_fails_closed_without_signing_secret(tmp_path: Path) -> None:
+    cfg = Settings(
+        models_dir=str(tmp_path / "models"),
+        db_path=str(tmp_path / "parsa.db"),
+        license_secret="",
+    )
+    client = TestClient(create_app(cfg))
+    response = client.post(
+        "/api/v1/editions/activate",
+        json={"license_key": "PARSA-FIRE-PRO-ABC123-INVALID"},
+    )
+    assert response.status_code == 503
