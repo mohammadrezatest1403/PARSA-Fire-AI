@@ -1,3 +1,28 @@
+const ADMIN_KEY_STORAGE_KEY = "parsa.adminApiKey";
+
+async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  const method = (init.method ?? "GET").toUpperCase();
+  const protectedRequest =
+    url.includes("/api/v1/packs/pack_fire_smoke/") &&
+    ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+  const headers = new Headers(init.headers);
+  let adminKey = protectedRequest ? sessionStorage.getItem(ADMIN_KEY_STORAGE_KEY) : null;
+  if (adminKey) headers.set("X-Admin-Key", adminKey);
+
+  let response = await fetch(input, { ...init, headers });
+  if (protectedRequest && response.status === 401) {
+    const entered = window.prompt("برای انجام این عملیات، کلید مدیر PARSA را وارد کنید:");
+    if (entered?.trim()) {
+      adminKey = entered.trim();
+      sessionStorage.setItem(ADMIN_KEY_STORAGE_KEY, adminKey);
+      headers.set("X-Admin-Key", adminKey);
+      response = await fetch(input, { ...init, headers });
+    }
+  }
+  return response;
+}
+
 ﻿const API_BASE =
   window.location.port === "5173" ? "http://127.0.0.1:8765" : "";
 
@@ -165,49 +190,49 @@ export interface CopilotChatResponse {
 }
 
 export async function fetchInfo(): Promise<PlatformInfo> {
-  const res = await fetch(`${API_BASE}/api/v1/info`);
+  const res = await apiFetch(`${API_BASE}/api/v1/info`);
   if (!res.ok) throw new Error("خطا در دریافت اطلاعات هسته");
   return res.json();
 }
 
 export async function fetchHardware(): Promise<HardwareProfile> {
-  const res = await fetch(`${API_BASE}/api/v1/system/hardware`);
+  const res = await apiFetch(`${API_BASE}/api/v1/system/hardware`);
   if (!res.ok) throw new Error("خطا در دریافت مشخصات سخت‌افزار");
   return res.json();
 }
 
 export async function fetchNetworkInfo(): Promise<NetworkAccessInfo> {
-  const res = await fetch(`${API_BASE}/api/v1/system/network`);
+  const res = await apiFetch(`${API_BASE}/api/v1/system/network`);
   if (!res.ok) throw new Error("خطا در دریافت آدرس شبکه");
   return res.json();
 }
 
 export async function fetchPacks(): Promise<PackMetadata[]> {
-  const res = await fetch(`${API_BASE}/api/v1/packs`);
+  const res = await apiFetch(`${API_BASE}/api/v1/packs`);
   if (!res.ok) throw new Error("خطا در دریافت لیست پک‌ها");
   return res.json();
 }
 
 export async function fetchEditions(): Promise<PackEditionStatus[]> {
-  const res = await fetch(`${API_BASE}/api/v1/editions`);
+  const res = await apiFetch(`${API_BASE}/api/v1/editions`);
   if (!res.ok) throw new Error("خطا در دریافت وضعیت نسخه‌ها");
   return res.json();
 }
 
 export async function fetchFireModels(): Promise<FireModelOption[]> {
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/models`);
+  const res = await apiFetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/models`);
   if (!res.ok) throw new Error("خطا در دریافت لیست مدل‌های آتش‌سوزی");
   return res.json();
 }
 
 export async function fetchCameras(): Promise<CameraChannel[]> {
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/cameras`);
+  const res = await apiFetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/cameras`);
   if (!res.ok) throw new Error("خطا در دریافت لیست دوربین‌ها");
   return res.json();
 }
 
 export async function saveCamera(camera: CameraChannel): Promise<CameraChannel> {
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/cameras`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/cameras`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(camera)
@@ -217,7 +242,7 @@ export async function saveCamera(camera: CameraChannel): Promise<CameraChannel> 
 }
 
 export async function removeCameraById(cameraId: string): Promise<void> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/cameras/${encodeURIComponent(cameraId)}`,
     { method: "DELETE" }
   );
@@ -231,7 +256,7 @@ export async function saveCameraZones(
   cameraId: string,
   zones: RoiZone[]
 ): Promise<CameraChannel> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/cameras/${encodeURIComponent(cameraId)}/zones`,
     {
       method: "PUT",
@@ -244,13 +269,13 @@ export async function saveCameraZones(
 }
 
 export async function fetchIncidents(): Promise<IncidentRecord[]> {
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/incidents`);
+  const res = await apiFetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/incidents`);
   if (!res.ok) throw new Error("خطا در دریافت آرشیو حوادث");
   return res.json();
 }
 
 export async function acknowledgeIncidentById(incidentId: string): Promise<void> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/incidents/${encodeURIComponent(incidentId)}/ack`,
     { method: "POST" }
   );
@@ -261,7 +286,7 @@ export async function acknowledgeIncidentById(incidentId: string): Promise<void>
 }
 
 export async function deleteIncidentById(incidentId: string): Promise<void> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/incidents/${encodeURIComponent(incidentId)}`,
     { method: "DELETE" }
   );
@@ -299,7 +324,7 @@ export async function pollRtspCamera(
   formData.append("confirm_frames", "2");
   formData.append("include_annotated", "true");
 
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/cameras/${encodeURIComponent(cameraId)}/poll`,
     { method: "POST", body: formData }
   );
@@ -313,7 +338,7 @@ export async function pollRtspCamera(
 export async function activateLicenseKey(
   licenseKey: string
 ): Promise<PackEditionStatus[]> {
-  const res = await fetch(`${API_BASE}/api/v1/editions/activate`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/editions/activate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ license_key: licenseKey })
@@ -338,7 +363,7 @@ export async function detectFireImage(
   formData.append("conf_threshold", String(confThreshold));
   formData.append("include_annotated", "true");
 
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/detect`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/detect`, {
     method: "POST",
     body: formData
   });
@@ -363,7 +388,7 @@ export async function detectFireLiveFrame(
   formData.append("conf_threshold", String(confThreshold));
   formData.append("confirm_frames", String(confirmFrames));
 
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/detect-stream-frame`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/detect-stream-frame`, {
     method: "POST",
     body: formData
   });
@@ -376,7 +401,7 @@ export async function detectFireLiveFrame(
 export async function resetFireMonitor(cameraId: string = "cam-main"): Promise<void> {
   const formData = new FormData();
   formData.append("camera_id", cameraId);
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/reset-monitor`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/reset-monitor`, {
     method: "POST",
     body: formData
   });
@@ -391,7 +416,7 @@ export async function sendCopilotMessage(
   history: ChatTurn[],
   visualContext: VisualSceneContext | null
 ): Promise<CopilotChatResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/copilot/chat`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/copilot/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -405,7 +430,7 @@ export async function sendCopilotMessage(
 }
 
 export async function synthesizeSpeechUrl(text: string): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/v1/audio/speak`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/audio/speak`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, lang: "fa", rate: 1.0 })
@@ -427,7 +452,7 @@ export interface AlertDispatchConfig {
 export async function runLabSimulation(
   scenario: "night_fire" | "early_smoke" | "false_alarm_lamp" | "safe_room"
 ): Promise<FireDetectionResponse> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/api/v1/packs/pack_fire_smoke/simulate/${encodeURIComponent(scenario)}`,
     { method: "POST" }
   );
@@ -439,7 +464,7 @@ export async function runLabSimulation(
 }
 
 export async function triggerAlertTestPulse(): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/alerts/test`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/packs/pack_fire_smoke/alerts/test`, {
     method: "POST"
   });
   if (!res.ok) {
