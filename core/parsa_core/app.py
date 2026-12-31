@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -159,6 +159,27 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def protect_fire_smoke_mutations(request: Request, call_next: Callable) -> Response:
+        """Require the configured administrator key for state-changing fire-pack API calls."""
+        protected_prefix = "/api/v1/packs/pack_fire_smoke/"
+        protected_methods = {"POST", "PUT", "PATCH", "DELETE"}
+        if request.url.path.startswith(protected_prefix) and request.method.upper() in protected_methods:
+            if not cfg.admin_api_key:
+                return Response(
+                    content='{"detail":"کلید مدیر پیکربندی نشده است؛ متغیر PARSA_ADMIN_API_KEY را تنظیم کنید."}',
+                    status_code=503,
+                    media_type="application/json",
+                )
+            supplied_key = request.headers.get("X-Admin-Key", "")
+            if not supplied_key or not secrets.compare_digest(supplied_key, cfg.admin_api_key):
+                return Response(
+                    content='{"detail":"کلید مدیر نامعتبر یا ارسال نشده است."}',
+                    status_code=401,
+                    media_type="application/json",
+                )
+        return await call_next(request)
 
     pack_loader.discover_packs()
     pack_loader.mount_packs(app)
