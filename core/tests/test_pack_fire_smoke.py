@@ -4,7 +4,16 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 from parsa_core.app import create_app
+from parsa_core.config import Settings
 from products.pack_fire_smoke.alerts import AlertDispatchConfig
+
+
+def _test_client() -> TestClient:
+    """Create a client with an explicitly configured test administrator key."""
+    return TestClient(
+        create_app(Settings(admin_api_key="test-admin-key")),
+        headers={"X-Admin-Key": "test-admin-key"},
+    )
 
 
 def _make_safe_room_png() -> bytes:
@@ -24,7 +33,7 @@ def _make_flame_scene_png() -> bytes:
 
 
 def test_fire_smoke_pack_auto_discovered() -> None:
-    client = TestClient(create_app())
+    client = _test_client()
     info = client.get("/api/v1/info").json()
     assert "pack_fire_smoke" in info["loaded_packs"]
 
@@ -108,3 +117,47 @@ def test_alert_config_endpoint_never_returns_credentials() -> None:
     assert "TOP-SECRET-TOKEN" not in serialized
     assert "private-secret" not in serialized
     assert "192.168.1.20" not in serialized
+
+
+
+def test_fire_pack_mutations_require_admin_key(tmp_path) -> None:
+    cfg = Settings(
+        models_dir=str(tmp_path / "models"),
+        db_path=str(tmp_path / "parsa.db"),
+        admin_api_key="configured-test-key",
+    )
+    client = TestClient(create_app(cfg))
+
+    missing = client.post(
+        "/api/v1/packs/pack_fire_smoke/reset-monitor",
+        data={"camera_id": "cam-main"},
+    )
+    assert missing.status_code == 401
+
+    wrong = client.post(
+        "/api/v1/packs/pack_fire_smoke/reset-monitor",
+        headers={"X-Admin-Key": "wrong-key"},
+        data={"camera_id": "cam-main"},
+    )
+    assert wrong.status_code == 401
+
+    allowed = client.post(
+        "/api/v1/packs/pack_fire_smoke/reset-monitor",
+        headers={"X-Admin-Key": "configured-test-key"},
+        data={"camera_id": "cam-main"},
+    )
+    assert allowed.status_code == 200
+
+
+def test_fire_pack_mutations_fail_closed_without_admin_key(tmp_path) -> None:
+    cfg = Settings(
+        models_dir=str(tmp_path / "models"),
+        db_path=str(tmp_path / "parsa.db"),
+        admin_api_key="",
+    )
+    client = TestClient(create_app(cfg))
+    response = client.post(
+        "/api/v1/packs/pack_fire_smoke/reset-monitor",
+        data={"camera_id": "cam-main"},
+    )
+    assert response.status_code == 503
