@@ -48,3 +48,27 @@ def test_static_js_mime_type_and_favicon(tmp_path: Path) -> None:
 
     fav_resp = client.get("/favicon.ico")
     assert fav_resp.status_code in {200, 204}
+
+
+def test_cors_allows_local_vite_and_rejects_untrusted_origins() -> None:
+    client = TestClient(create_app())
+    allowed = client.options(
+        "/health",
+        headers={
+            "Origin": "http://127.0.0.1:5173",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
+    assert "access-control-allow-credentials" not in allowed.headers
+
+    rejected = client.options(
+        "/health",
+        headers={
+            "Origin": "https://untrusted.example",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert rejected.status_code == 400
+    assert "access-control-allow-origin" not in rejected.headers
