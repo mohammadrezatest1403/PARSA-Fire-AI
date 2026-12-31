@@ -52,3 +52,10 @@ def test_license_activation_fails_closed_without_signing_secret(tmp_path: Path) 
         json={"license_key": "PARSA-FIRE-PRO-ABC123-INVALID"},
     )
     assert response.status_code == 503
+
+
+def test_license_generation_rejects_empty_signing_secret() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="must not be empty"):
+        generate_license_key(pack_id="pack_fire_smoke", secret="")
