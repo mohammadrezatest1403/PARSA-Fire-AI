@@ -10,7 +10,7 @@ from parsa_core.model_manager import ModelManager, ModelSpec, compute_sha256
 
 def test_model_registration_and_verification(tmp_path: Path) -> None:
     manager = ModelManager(models_dir=tmp_path)
-    model_file = tmp_path / "pack_vision_qa" / "dummy.onnx"
+    model_file = tmp_path / "pack_fire_smoke" / "dummy.onnx"
     model_file.parent.mkdir(parents=True, exist_ok=True)
     model_file.write_bytes(b"parsa-ai-test-model")
 
@@ -18,7 +18,7 @@ def test_model_registration_and_verification(tmp_path: Path) -> None:
     spec = ModelSpec(
         model_id="dummy-detector",
         filename="dummy.onnx",
-        pack_id="pack_vision_qa",
+        pack_id="pack_fire_smoke",
         sha256=expected_hash,
     )
     manager.register(spec)
