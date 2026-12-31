@@ -67,7 +67,7 @@ def _try_windows_sapi_wav(text: str, rate: float = 1.0) -> bytes | None:
                 "$s.Speak($env:PARSA_TTS_TEXT); "
                 "$s.Dispose()"
             )
-            env = {"PARSA_TTS_TEXT": text, "SYSTEMROOT": "C:\Windows"}
+            env = {"PARSA_TTS_TEXT": text, "SYSTEMROOT": r"C:\Windows"}
             subprocess.run(
                 ["powershell", "-NoProfile", "-Command", ps_script],
                 env=env,
