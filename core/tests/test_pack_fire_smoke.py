@@ -43,7 +43,7 @@ def test_fire_smoke_pack_auto_discovered() -> None:
 
 
 def test_fire_detection_safe_and_critical_images() -> None:
-    client = TestClient(create_app())
+    client = _test_client()
 
     safe_resp = client.post(
         "/api/v1/packs/pack_fire_smoke/detect",
@@ -69,7 +69,7 @@ def test_fire_detection_safe_and_critical_images() -> None:
 
 
 def test_fire_live_stream_multi_frame_confirmation() -> None:
-    client = TestClient(create_app())
+    client = _test_client()
     flame_bytes = _make_flame_scene_png()
 
     f1 = client.post(
@@ -91,7 +91,7 @@ def test_fire_live_stream_multi_frame_confirmation() -> None:
 
 
 def test_alert_config_endpoint_never_returns_credentials() -> None:
-    client = TestClient(create_app())
+    client = _test_client()
     pack = client.app.state.pack_loader.get_pack("pack_fire_smoke")
     pack._alerts._config = AlertDispatchConfig(
         webhook_url="https://hooks.example.invalid/private-secret",
