@@ -10,8 +10,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate PARSA AI Pro license key for a buyer.")
     parser.add_argument(
         "--pack",
-        default="pack_vision_qa",
-        choices=["pack_vision_qa", "ALL"],
+        default="pack_fire_smoke",
+        choices=["pack_fire_smoke", "ALL"],
         help="Target pack_id or ALL for universal Pro license",
     )
     parser.add_argument(
