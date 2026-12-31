@@ -17,9 +17,9 @@ class Settings(BaseSettings):
     packs_dir: str = "products"
     db_path: str = "parsa_ai.db"
     web_dist_dir: str = "clients/web_ui/dist"
-    cors_origins: list[str] = ["*"]
-    admin_api_key: str = "parsa-dev-admin-key"
-    license_secret: str = "parsa-dev-license-secret-change-in-prod"
+    cors_origins: list[str] = ["http://127.0.0.1:5173", "http://localhost:5173"]
+    admin_api_key: str = ""
+    license_secret: str = ""
 
 
 settings = Settings()
