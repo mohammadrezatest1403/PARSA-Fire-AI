@@ -68,3 +68,17 @@ def test_edition_gating_requires_admin_key_and_unlocks_pro(tmp_path: Path) -> No
         data={"model_id": "fire-smoke-s"},
     )
     assert unlocked_resp.status_code in {200, 404}
+
+
+def test_admin_endpoint_fails_closed_when_admin_key_is_unconfigured(tmp_path: Path) -> None:
+    cfg = Settings(
+        models_dir=str(tmp_path / "models"),
+        db_path=str(tmp_path / "parsa.db"),
+        admin_api_key="",
+    )
+    client = TestClient(create_app(cfg))
+    response = client.put(
+        "/api/v1/editions/pack_fire_smoke",
+        json={"edition": "pro"},
+    )
+    assert response.status_code == 503
